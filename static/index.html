@@ -262,6 +262,12 @@ pre.logview { max-height: calc(100vh - 190px); font-size: 12px; white-space: pre
     <p class="hint">aCT jobs per proxy owner (certificate DN) by aCT state.</p>
     <div class="scroll"><table class="matrix" id="matrix3"></table></div>
   </section>
+
+  <section>
+    <h2>Owner × ARC job state (State)</h2>
+    <p class="hint">aCT jobs per proxy owner (certificate DN) by the job state reported by the ARC-CE.</p>
+    <div class="scroll"><table class="matrix" id="matrix6"></table></div>
+  </section>
 </div>
 
 <div id="tab-jobs" hidden>
@@ -556,6 +562,7 @@ function renderSummary(data) {
   renderMatrix($('matrix'), rows, byCluster, 'arcstate', byArc.map(x => x[0]));
   renderMatrix($('matrix2'), rows, byCluster, 'State', byState.map(x => x[0]));
   renderMatrix($('matrix3'), rows, byOwner, 'arcstate', byArc.map(x => x[0]));
+  renderMatrix($('matrix6'), rows, byOwner, 'State', byState.map(x => x[0]));
   const owners = group(rows, 'Owner');
   $('owners-count').textContent = `— ${owners.length} owners`;
   fillSelect($('f-owner'), owners.map(x => x[0]), 'all owners', params.owner, ownerName);
