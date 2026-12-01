@@ -31,8 +31,9 @@ Environment=VIRTUAL_ENV=/home/actuser/act-venv
 Environment=BIND=0.0.0.0:8443
 # hostkey.pem is root-only: install a copy readable by actuser, redo when the host certificate is renewed:
 #   install -o actuser -m 0400 /etc/grid-security/hostkey.pem /etc/grid-security/hostkey-actuser.pem
-Environment=SSL_CERT=/etc/grid-security/hostcert.pem
-Environment=SSL_KEY=/etc/grid-security/hostkey-actuser.pem
+# gunicorn TLS options; set SSL_ARGS= (empty) in /etc/sysconfig/actweb to serve plain http, only
+# when BIND is 127.0.0.1 behind a proxy on the same host (e.g. HAProxy terminating TLS)
+Environment="SSL_ARGS=--certfile /etc/grid-security/hostcert.pem --keyfile /etc/grid-security/hostkey-actuser.pem"
 Environment=LOGDIR=/home/actuser/act-prod/log
 Environment=PIDFILE=/home/actuser/act-prod/actweb.pid
 # app settings (ACTWEB_PEERS, ACTWEB_ALLOWED_HOSTS, ACTWEB_NAME, ...): see the top of actweb.py;
@@ -42,7 +43,7 @@ EnvironmentFile=-/etc/sysconfig/actweb
 # threads: an aggregated request can wait up to 30 s on a slow peer without blocking the site
 ExecStart=/home/actuser/act-venv/bin/gunicorn -w 2 --threads 4 --timeout 60 \
     --pythonpath /opt/actweb \
-    -b ${BIND} --certfile ${SSL_CERT} --keyfile ${SSL_KEY} --pid ${PIDFILE} \
+    -b ${BIND} $SSL_ARGS --pid ${PIDFILE} \
     --access-logfile ${LOGDIR}/actweb-access.log --error-logfile ${LOGDIR}/actweb-error.log \
     actweb:app
 # HUP: gunicorn starts new workers with the current code, then stops the old ones
