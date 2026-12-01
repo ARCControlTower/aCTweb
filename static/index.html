@@ -839,6 +839,7 @@ async function showJob({ host, id }) {
         <button id="close">Close ✕</button>
       </div>
       <h3>Output files</h3><div id="files"><span class="muted">loading…</span></div>
+      ${j.IDFromEndpoint ? '<h3>Session directory on CE <button id="loadsess">Load</button></h3><div id="session"></div>' : ''}
       ${jobLogHTML(d.joblog)}
       <h3>aCT log <button id="loadlog">Load</button></h3><div id="actlog"></div>
       <h3>Status</h3>${kv(DETAIL_FIRST)}
@@ -849,6 +850,7 @@ async function showJob({ host, id }) {
       ${d.jobdescription ? `<h3>Job description</h3><pre>${esc(d.jobdescription)}</pre>` : ''}`;
     $('close').onclick = closeJob;
     $('loadlog').onclick = () => loadActLog(id);
+    if ($('loadsess')) $('loadsess').onclick = () => loadSession(id, '');
     wireJobLog(d.joblog, false);  // the output files viewer already opens a file
     loadFiles(id);
   } catch (e) {
@@ -906,6 +908,69 @@ async function viewText(view, url, dlurl, path) {
       return;
     }
     view.innerHTML = head + `<pre>${esc(await r.text()) || '<span class="muted">(empty)</span>'}</pre>`;
+  } catch (e) {
+    view.innerHTML = `<span class="err">Error: ${esc(e.message)}</span>`;
+  }
+}
+
+// ---------- session directory on the CE (read live with the job's proxy) ----------
+// The CE lists names only; a file is shown up to the server's limit (d.maxview): the end
+// of a bigger file, or its beginning on request. Bigger files cannot be downloaded.
+const sessURL = (id, path, opts = {}) => `${API}/jobs/${id}/session/` + path.split('/').map(encodeURIComponent).join('/') +
+  (hostQS(curHost) + (opts.download ? '&download=1' : '') + (opts.head ? '&part=head' : '')).replace(/^&/, '?');
+async function loadSession(id, path) {
+  const box = $('session');
+  box.innerHTML = '<span class="muted">listing the session directory on the CE…</span>';
+  try {
+    const d = await getJSON(`${API}/jobs/${id}/session` + (hostQS(curHost) + '&path=' + encodeURIComponent(path)).replace(/^&/, '?'));
+    const parts = d.path ? d.path.split('/') : [];
+    const join = n => d.path ? d.path + '/' + n : n;
+    const crumbs = [`<a data-dir="">session</a>`, ...parts.map((p, i) =>
+      `<a data-dir="${esc(parts.slice(0, i + 1).join('/'))}">${esc(p)}</a>`)].join(' / ');
+    box.innerHTML = `<div class="muted">${crumbs} · files are shown up to ${fmtSize(d.maxview)}</div>
+      <div class="scroll"><table class="files"><tbody>
+      ${d.dirs.map(n => `<tr><td><a data-dir="${esc(join(n))}">${esc(n)}/</a></td></tr>`).join('')}
+      ${d.files.map(n => `<tr data-path="${esc(join(n))}"><td><a class="sview">${esc(n)}</a></td></tr>`).join('')}
+      ${d.dirs.length + d.files.length ? '' : '<tr><td class="muted">empty</td></tr>'}
+      </tbody></table></div>
+      ${d.truncated ? '<div class="muted">listing truncated</div>' : ''}<div id="sessview"></div>`;
+    box.querySelectorAll('a[data-dir]').forEach(a => a.onclick = () => loadSession(id, a.dataset.dir));
+    box.querySelectorAll('a.sview').forEach(a => a.onclick = () => viewSessionFile(id, a.closest('tr').dataset.path));
+  } catch (e) {
+    box.innerHTML = `<span class="err">Error: ${esc(e.message)}</span>`;
+  }
+}
+
+async function viewSessionFile(id, path, head = false) {
+  $('session').querySelectorAll('tr[data-path]').forEach(tr => tr.classList.toggle('sel', tr.dataset.path === path));
+  const view = $('sessview');
+  view.innerHTML = '<span class="muted">fetching from the CE…</span>';
+  try {
+    const url = sessURL(id, path, { head });
+    const r = await fetch(url);
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
+    const sizeHdr = r.headers.get('X-File-Size');
+    const size = sizeHdr ? +sizeHdr : null, start = +r.headers.get('X-Range-Start') || 0;
+    const isText = (r.headers.get('Content-Type') || '').startsWith('text/');
+    const body = isText ? await r.text() : null;
+    const shown = isText ? new Blob([body]).size : 0;
+    const cut = size !== null && shown < size;
+    const links = [`<a href="${url}" target="_blank">open raw</a>`];
+    if (!cut && size !== null) links.push(`<a href="${sessURL(id, path, { download: true })}">download</a>`);
+    let note = '';
+    if (cut) {
+      const which = start ? `last ${fmtSize(shown)}` : `first ${fmtSize(shown)}`;
+      note = `<p class="muted">File is ${fmtSize(size)}: showing the ${which} only, too big to download through actweb.
+        <a class="sother">Show the ${start ? 'beginning' : 'end'}</a></p>`;
+    }
+    const head_ = `<div class="viewhead"><b>${esc(path)}</b> <span class="muted">${size !== null ? fmtSize(size) : ''}</span><span>${links.join(' · ')}</span></div>`;
+    if (!isText) {
+      view.innerHTML = head_ + '<p class="muted">Binary file — use download.</p>';
+      return;
+    }
+    view.innerHTML = head_ + note + `<pre>${esc(body) || '<span class="muted">(empty)</span>'}</pre>`;
+    const other = view.querySelector('a.sother');
+    if (other) other.onclick = () => viewSessionFile(id, path, !!start);
   } catch (e) {
     view.innerHTML = `<span class="err">Error: ${esc(e.message)}</span>`;
   }

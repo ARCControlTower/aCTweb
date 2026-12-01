@@ -5,18 +5,22 @@ argument dicts, so actweb.py can treat this source and remote peers the same way
 """
 import configparser
 import glob
+import http.client
 import json
 import logging
 import os
 import re
 import subprocess
 import sys
+import threading
+import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 from act.arc.aCTStatus import ARC_STATE_MAPPING
 from act.common.aCTConfig import aCTConfigARC
-from flask import abort, send_file
+from flask import Response, abort, send_file
 from sqlalchemy import bindparam, create_engine, text
 from sqlalchemy.engine import make_url
 
@@ -49,6 +53,14 @@ MAX_FILES = 2000      # max entries listed in a job output dir
 MAX_LOGLINES = 5000   # max aCT log lines returned for a job
 MAX_VIEW = 5 << 20    # larger files are only offered for download
 MAX_LOGVIEW = 20000   # max log file lines returned for viewing
+# CE session directories of running jobs, read live from the CE with the job's proxy (pyarcrest).
+# Nothing larger than SESSION_MAX is ever transferred: bigger files are shown in part (the last
+# SESSION_MAX bytes, or the first with part=head) and cannot be downloaded.
+SESSION_MAX = int(os.environ.get("ACTWEB_SESSION_MAX", 10 << 20))
+SESSION_LISTING_MAX = 1 << 20   # max size of a directory listing from the CE
+SESSION_TIMEOUT = 20            # s, per CE socket operation
+SESSION_DEADLINE = 40           # s, whole request (the peer and Apache proxy timeouts are 60 s)
+SESSION_SLOTS = threading.BoundedSemaphore(2)  # concurrent CE requests per worker process
 # rotated log files: aCT "<name>.log-YYYYMMDD", harvester "<name>.log.YYYY-MM-DD_HH", logrotate "<name>.log.N",
 # optionally compressed; group 1 is the current file name
 ROTATED_LOG = re.compile(r"^(.+\.log)(?:-\d{8}|\.\d{4}-\d\d-\d\d(?:_\d\d)?|\.\d+)(?:\.gz)?$")
@@ -116,7 +128,40 @@ def sendFile(full, download):
 
 def isText(path):
     with open(path, "rb") as f:
-        chunk = f.read(8192)
+        return isTextBytes(f.read(8192))
+
+
+def fmtSize(n):
+    for unit in ("B", "kB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return f"{n:.0f} {unit}"
+        n /= 1024
+
+
+def sessionPath(path):
+    """URL path of a session dir entry for A-REX, refusing '.'/'..' components."""
+    parts = [p for p in (path or "").split("/") if p]
+    if any(p in (".", "..") for p in parts):
+        abort(404, "file not found")
+    return "/".join(quote(p, safe="") for p in parts)
+
+
+def readCapped(resp, limit, deadline):
+    """Read at most limit bytes of an HTTP response, failing past the deadline."""
+    chunks, n = [], 0
+    while n < limit:
+        if time.monotonic() > deadline:
+            abort(504, "CE transfer too slow, try again later")
+        b = resp.read(min(1 << 16, limit - n))
+        if not b:
+            break
+        chunks.append(b)
+        n += len(b)
+    return b"".join(chunks)
+
+
+def isTextBytes(chunk):
+    chunk = chunk[:8192]
     if b"\0" in chunk:
         return False
     try:
@@ -136,6 +181,7 @@ class LocalSource:
         conf = aCTConfigARC()
         self.tmpdir = os.path.realpath(conf.tmp.dir)
         self.logdir = conf.logger.logdir
+        self.proxydir = conf.voms.proxystoredir  # proxiesid<proxyid> files, as aCT uses them
         self.engine = create_engine(
             conf.db.link,
             pool_size=2,
@@ -511,6 +557,119 @@ class LocalSource:
         if not d or not os.path.isdir(d):
             abort(404, "job has no output directory")
         return sendFile(resolveInDir(os.path.realpath(d), path), download)
+
+    @contextmanager
+    def _ceSession(self, jobid):
+        """(pyarcrest client, ARC job ID) for the job's CE, with the job's proxy as aCT uses it.
+        Limits concurrent CE requests and maps network errors to 502."""
+        with self.engine.connect() as conn:
+            row = self._jobRow(conn, jobid, "cluster, IDFromEndpoint, proxyid")
+        arcid = row["IDFromEndpoint"]
+        if not row["cluster"] or not arcid or not row["proxyid"] or "/" in arcid or arcid.startswith("."):
+            abort(404, "job is not on a CE (not submitted yet?)")
+        proxy = os.path.join(self.proxydir, f"proxiesid{row['proxyid']}")
+        if not os.path.isfile(proxy):
+            abort(404, "job proxy not found")
+        if not SESSION_SLOTS.acquire(timeout=5):
+            abort(503, "too many session directory requests, try again")
+        client = None
+        try:
+            from pyarcrest.arc import ARCRest  # aCT's ARC REST client
+            try:
+                client = ARCRest.getClient(url=row["cluster"], proxypath=proxy, timeout=SESSION_TIMEOUT)
+            except Exception as e:  # connection, TLS, expired proxy, unsupported CE
+                abort(502, f"cannot connect to the CE: {str(e)[:200]}")
+            yield client, arcid
+        except (OSError, http.client.HTTPException) as e:  # timeouts, dropped connections
+            abort(502, f"CE request failed: {type(e).__name__} {str(e)[:200]}")
+        finally:
+            if client:
+                client.close()  # also drops any unread rest of a capped response
+            SESSION_SLOTS.release()
+
+    @staticmethod
+    def _ceError(status, what):
+        if status == 404:
+            abort(404, f"{what} not found on the CE (job finished or cleaned?)")
+        abort(502, f"CE answered HTTP {status} for {what}")
+
+    def session(self, jobid, path):
+        """Listing of a directory in the job's session directory on the CE (names only)."""
+        p = sessionPath(path)
+        with self._ceSession(jobid) as (client, arcid):
+            resp = client._request("GET", f"/jobs/{arcid}/session/{p}",
+                                   headers={"Accept": "application/json"})
+            if resp.status != 200:
+                self._ceError(resp.status, "session directory")
+            ctype = resp.getheader("Content-Type") or ""
+            # a file path returns the file itself: never read more than a listing's worth
+            body = resp.read(SESSION_LISTING_MAX + 1)
+        if "json" not in ctype or len(body) > SESSION_LISTING_MAX:
+            abort(400, "not a directory")
+        try:
+            listing = json.loads(body) if body.strip() else {}
+        except ValueError:
+            abort(400, "not a directory")
+        # A-REX gives a string instead of a list for a single entry (see pyarcrest downloadListing)
+        entries = {}
+        for key in ("file", "dirs"):
+            v = listing.get(key) or []
+            entries[key] = sorted(v if isinstance(v, list) else [v])
+        files, dirs = entries["file"][:MAX_FILES], entries["dirs"][:MAX_FILES]
+        return {"path": "/".join(x for x in (path or "").split("/") if x), "files": files, "dirs": dirs,
+                "truncated": len(files) + len(dirs) < len(entries["file"]) + len(entries["dirs"]),
+                "maxview": SESSION_MAX}
+
+    def sessionfile(self, jobid, path, part, download):
+        """Flask response with a file from the job's session directory on the CE, at most
+        SESSION_MAX bytes: the last ones of a bigger file (the first with part=head), which
+        is then not offered for download. X-File-Size/X-Range-Start tell what is shown."""
+        p = sessionPath(path)
+        if not p:
+            abort(404, "file not found")
+        deadline = time.monotonic() + SESSION_DEADLINE
+        with self._ceSession(jobid) as (client, arcid):
+            endpoint = f"/jobs/{arcid}/session/{p}"
+            resp = client._request("HEAD", endpoint, headers={})
+            resp.read()
+            if resp.status != 200:
+                self._ceError(resp.status, "file")
+            try:
+                size = int(resp.getheader("Content-Length"))
+            except (TypeError, ValueError):
+                size = None
+            big = size is None or size > SESSION_MAX
+            if download and big:
+                abort(413, f"file is larger than {fmtSize(SESSION_MAX)}, too big to download through actweb")
+            start, headers = 0, {}
+            if size is not None and size > SESSION_MAX:
+                # explicit range: A-REX ignores suffix ranges (bytes=-N) and sends the whole file
+                start = 0 if part == "head" else size - SESSION_MAX
+                headers["Range"] = f"bytes={start}-{start + SESSION_MAX - 1}"
+            resp = client._request("GET", endpoint, headers=headers)
+            if resp.status == 200 and start:
+                start = 0  # range not honoured: the beginning of the file comes instead
+            elif resp.status not in (200, 206):
+                self._ceError(resp.status, "file")
+            data = readCapped(resp, SESSION_MAX, deadline)
+            # size unknown (no Content-Length): more data means the file was cut
+            more = size is None and len(data) == SESSION_MAX and resp.read(1) != b""
+        truncated = more or (size is not None and len(data) < size)
+        if start:
+            # tail: start at a line boundary (also skips a multi-byte character cut in half)
+            nl = data.find(b"\n", 0, 1 << 16)
+            if nl >= 0:
+                data, start = data[nl + 1:], start + nl + 1
+        text = isTextBytes(data)
+        if not text and truncated:
+            abort(413, f"binary file larger than {fmtSize(SESSION_MAX)}, cannot be shown")
+        headers = {"X-File-Size": "" if size is None else str(size), "X-Range-Start": str(start),
+                   "Cache-Control": "no-store"}
+        if download or not text:
+            resp = Response(data, mimetype="application/octet-stream", headers=headers)
+            resp.headers.set("Content-Disposition", "attachment", filename=path.rsplit("/", 1)[-1])
+            return resp
+        return Response(data, mimetype="text/plain", headers=headers)
 
     def joblogfile(self, pjid, name, download):
         """Flask response with one of the job log files of PanDA job pjid (see _jobLog)."""

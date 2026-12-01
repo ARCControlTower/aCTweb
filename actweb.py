@@ -15,6 +15,7 @@ Environment:
                   is skipped when serving local data, so all hosts can share the same list
   ACTWEB_PEER_CA  CA directory/file to verify peers (default /etc/grid-security/certificates)
   ACTWEB_ALLOWED_HOSTS  see allowedClients(); peers must list the aggregator host here
+  ACTWEB_SESSION_MAX  max bytes of a CE session dir file shown (default 10 MB, see actmon)
 
 Run with the aCT virtualenv, e.g.:
     ./run.sh   (or: <aCT venv>/bin/gunicorn -w 2 -b 127.0.0.1:8443 actweb:app)
@@ -31,6 +32,7 @@ from werkzeug.exceptions import HTTPException, default_exceptions
 
 MAX_DEPTH = 5000     # max offset+limit for a job list merged from several hosts
 PEER_TIMEOUT = 30    # s, per peer request (the aCT log search takes up to 20 s)
+SESSION_PEER_TIMEOUT = 55  # s, CE session dir requests (the peer gives up on the CE after 40 s)
 
 app = Flask(__name__, static_folder="static")
 
@@ -85,10 +87,10 @@ class PeerSource:
         self.session = requests.Session()
         self.session.verify = os.environ.get("ACTWEB_PEER_CA", "/etc/grid-security/certificates")
 
-    def _get(self, path, params=None, stream=False):
+    def _get(self, path, params=None, stream=False, timeout=PEER_TIMEOUT):
         try:
             r = self.session.get(self.url + path, params={**(params or {}), "local": 1},
-                                 timeout=(5, PEER_TIMEOUT), stream=stream)
+                                 timeout=(5, timeout), stream=stream)
         except requests.RequestException as e:
             app.logger.warning("peer %s: %s", self.name, e)
             if isinstance(e, requests.exceptions.SSLError):
@@ -154,11 +156,20 @@ class PeerSource:
     def joblogfile(self, pjid, name, download):
         return self._stream(f"/api/pandajobs/{pjid}/joblog/{quote(name)}", download)
 
-    def _stream(self, path, download):
+    def session(self, jobid, path):
+        return self._get(f"/api/jobs/{jobid}/session", {"path": path}, timeout=SESSION_PEER_TIMEOUT).json()
+
+    def sessionfile(self, jobid, path, part, download):
+        return self._stream(f"/api/jobs/{jobid}/session/{quote(path)}", download,
+                            {"part": part} if part else None, timeout=SESSION_PEER_TIMEOUT)
+
+    def _stream(self, path, download, params=None, timeout=PEER_TIMEOUT):
         """Pass a file response from the peer through to the client."""
-        r = self._get(path, {"download": 1} if download else None, stream=True)
+        params = {**(params or {}), **({"download": 1} if download else {})}
+        r = self._get(path, params, stream=True, timeout=timeout)
         headers = {k: r.headers[k] for k in ("Content-Type", "Content-Disposition",
-                                              "Content-Length", "Last-Modified")
+                                              "Content-Length", "Last-Modified", "Cache-Control",
+                                              "X-File-Size", "X-Range-Start")
                    if k in r.headers}
         resp = Response(r.raw.stream(1 << 16, decode_content=False), headers=headers,
                         direct_passthrough=True)
@@ -463,6 +474,20 @@ def jobFiles(jobid):
 @app.route("/api/jobs/<int:jobid>/files/<path:path>")
 def jobFile(jobid, path):
     return single(lambda s: s.file(jobid, path, bool(request.args.get("download"))))
+
+
+@app.route("/api/jobs/<int:jobid>/session")
+def jobSession(jobid):
+    """Listing of the job's session directory on the CE (path: subdirectory)."""
+    return single(lambda s: s.session(jobid, request.args.get("path", "")))
+
+
+@app.route("/api/jobs/<int:jobid>/session/<path:path>")
+def jobSessionFile(jobid, path):
+    """File from the job's session directory on the CE, at most ACTWEB_SESSION_MAX bytes
+    (part=head: the beginning of a bigger file instead of its end)."""
+    return single(lambda s: s.sessionfile(jobid, path, request.args.get("part"),
+                                          bool(request.args.get("download"))))
 
 
 @app.route("/api/jobs/<int:jobid>/actlog")
