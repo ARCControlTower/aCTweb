@@ -1,0 +1,11 @@
+# Per-host settings for actweb.service, install as /etc/sysconfig/actweb.
+# Plain KEY=value lines (systemd EnvironmentFile), quote values with spaces. Overrides the defaults
+# in actweb.service (VIRTUAL_ENV, BIND, SSL_CERT, SSL_KEY, LOGDIR, PIDFILE); app settings see actweb.py.
+
+# aggregator: aggregator behind the Apache proxy on frontend, plus its own aCT data
+ACTWEB_PEERS="https://act1.example.org:8443 https://act2.example.org:8443 https://frontend.example.org:8443 https://act4.example.org:8443 https://aggregator.example.org:8443"
+ACTWEB_ALLOWED_HOSTS="act1.example.org act2.example.org frontend.example.org act4.example.org aggregator.example.org"
+
+# a peer host (e.g. act4) instead: own port, allow the aggregator
+#BIND=0.0.0.0:8443
+#ACTWEB_ALLOWED_HOSTS=aggregator.example.org

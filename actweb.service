@@ -1,0 +1,57 @@
+# systemd unit for the read-only aCT web monitor (actweb): gunicorn serving actweb:app over https.
+#
+# Install (as root):
+#   cp /opt/actweb/actweb.service /etc/systemd/system/
+#   cp /opt/actweb/actweb.sysconfig /etc/sysconfig/actweb   # then edit per host
+#   systemctl daemon-reload
+#   # stop a copy started by hand first: kill $(cat /opt/actweb/gunicorn.pid)
+#   #   (or log/act4/gunicorn.pid on act4)
+#   systemctl enable --now actweb
+#
+# Reload code changes gracefully: systemctl reload actweb
+# Logs: ~/act-prod/log/actweb-{access,error}.log, startup errors: journalctl -u actweb
+
+[Unit]
+Description=aCT web monitor (actweb)
+# the code and ~/act-prod (a per-host directory on shared storage) live on shared storage
+Requires=shared-fs.mount
+After=network-online.target shared-fs.mount
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=actuser
+# ~/act-prod links to this host's aCT directory (/srv/shared/actuser/act-prod/<host>), so the logs
+# and pid file are per host although the code directory is shared
+WorkingDirectory=/home/actuser/act-prod
+
+# defaults; /etc/sysconfig/actweb overrides them per host (the code directory is shared between hosts)
+# aCT virtualenv (gunicorn, flask, the act package); aCT and harvester configs are found via VIRTUAL_ENV
+Environment=VIRTUAL_ENV=/home/actuser/act-venv
+Environment=BIND=0.0.0.0:8443
+# hostkey.pem is root-only: install a copy readable by actuser, redo when the host certificate is renewed:
+#   install -o actuser -m 0400 /etc/grid-security/hostkey.pem /etc/grid-security/hostkey-actuser.pem
+Environment=SSL_CERT=/etc/grid-security/hostcert.pem
+Environment=SSL_KEY=/etc/grid-security/hostkey-actuser.pem
+Environment=LOGDIR=/home/actuser/act-prod/log
+Environment=PIDFILE=/home/actuser/act-prod/actweb.pid
+# app settings (ACTWEB_PEERS, ACTWEB_ALLOWED_HOSTS, ACTWEB_NAME, ...): see the top of actweb.py;
+# extra gunicorn options can be given in GUNICORN_CMD_ARGS
+EnvironmentFile=-/etc/sysconfig/actweb
+
+# threads: an aggregated request can wait up to 30 s on a slow peer without blocking the site
+ExecStart=/home/actuser/act-venv/bin/gunicorn -w 2 --threads 4 --timeout 60 \
+    --pythonpath /opt/actweb \
+    -b ${BIND} --certfile ${SSL_CERT} --keyfile ${SSL_KEY} --pid ${PIDFILE} \
+    --access-logfile ${LOGDIR}/actweb-access.log --error-logfile ${LOGDIR}/actweb-error.log \
+    actweb:app
+# HUP: gunicorn starts new workers with the current code, then stops the old ones
+ExecReload=/bin/kill -HUP $MAINPID
+# TERM to the gunicorn master only, it stops its workers gracefully
+KillMode=mixed
+TimeoutStopSec=70
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

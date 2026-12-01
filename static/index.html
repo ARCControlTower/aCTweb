@@ -1,0 +1,1408 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>arcControlTower monitor</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mulish:wght@400;600;700&display=swap">
+<script>
+// look settings (theme, density, width, layout), remembered per browser; applied before rendering
+const STYLE_KEYS = ['theme', 'density', 'width', 'layout', 'hints'];
+function applyStyle(st) {
+  for (const k of STYLE_KEYS) {
+    if (st[k] && st[k] !== 'auto' && st[k] !== 'default') document.documentElement.dataset[k] = st[k];
+    else delete document.documentElement.dataset[k];
+  }
+}
+let lookStyle = {};
+try { lookStyle = JSON.parse(localStorage.getItem('actweb.style') || '{}') || {}; } catch (e) {}
+applyStyle(lookStyle);
+</script>
+<style>
+:root {
+  --bg: #f6f7f9; --panel: #fff; --fg: #1d2330; --muted: #6b7385; --line: #e1e4ea;
+  --accent: #2563eb; --hover: #eef3ff;
+  --s-submitted: #6b7cff; --s-running: #10a37f; --s-finished: #2f855a; --s-failed: #d64545;
+  --s-cancelled: #8a8f99; --s-other: #c08a1e;
+  --s-brokeroff: #b7ecc6;  /* light green, with dark badge text */
+}
+/* themes: data-theme on <html>; "auto" (no attribute) follows the system setting */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --bg: #14171d; --panel: #1c2028; --fg: #e4e7ee; --muted: #9098a9; --line: #2c323d;
+    --accent: #6ea2ff; --hover: #232a38;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #14171d; --panel: #1c2028; --fg: #e4e7ee; --muted: #9098a9; --line: #2c323d;
+  --accent: #6ea2ff; --hover: #232a38;
+}
+:root[data-theme="solarized-light"] {
+  --bg: #fdf6e3; --panel: #fffbee; --fg: #3b4d54; --muted: #839496; --line: #e9e2cb;
+  --accent: #268bd2; --hover: #f3ecd6;
+  --s-submitted: #6c71c4; --s-running: #2aa198; --s-finished: #859900; --s-failed: #dc322f;
+  --s-cancelled: #93a1a1; --s-other: #b58900;
+}
+:root[data-theme="solarized-dark"] {
+  --bg: #002b36; --panel: #073642; --fg: #eee8d5; --muted: #839496; --line: #124b58;
+  --accent: #4ba3e3; --hover: #0b4452;
+  --s-submitted: #6c71c4; --s-running: #2aa198; --s-finished: #859900; --s-failed: #dc322f;
+  --s-cancelled: #839496; --s-other: #b58900;
+}
+:root[data-theme="contrast"] {
+  --bg: #ffffff; --panel: #ffffff; --fg: #000000; --muted: #333333; --line: #8a8a8a;
+  --accent: #0033cc; --hover: #e3ebff;
+  --s-submitted: #3344dd; --s-running: #00703c; --s-finished: #1d5e2c; --s-failed: #c00000;
+  --s-cancelled: #555555; --s-other: #8a5a00;
+}
+:root[data-theme="contrast"] section, :root[data-theme="contrast"] header { border-color: #000; }
+/* BigPanDA (bigpanda.cern.ch: main-nav.css, table.css, state-colors.css) */
+:root[data-theme="bigpanda"] {
+  --bg: #fefefe; --panel: #fefefe; --fg: #0a0a0a; --muted: #5e789a; --line: #d3deed;
+  --accent: #355681; --hover: #eef3f9;
+  --s-submitted: #3b8e67; --s-running: #34a934; --s-finished: #207f20; --s-failed: #e60000;
+  --s-cancelled: #e67300; --s-other: #ff9933;
+  /* exact BigPanDA colours per state */
+  --st-defined: #2174bb; --st-assigned: #099999; --st-activated: #3b8e67; --st-submitted: #3b8e67; --st-ready: #3b8e67;
+  --st-sent: #deb900; --st-pending: #deb900; --st-starting: #47d147; --st-submitting: #47d147;
+  --st-running: #34a934; --st-transferring: #34a934; --st-merging: #34a934; --st-holding: #ff9933; --st-throttled: #ff9933;
+  --st-finished: #207f20; --st-done: #207f20; --st-failed: #e60000; --st-cancelled: #e67300; --st-closed: #4a4a4a;
+}
+:root[data-theme="bigpanda"] body { font-family: 'Muli', 'Mulish', sans-serif; }
+:root[data-theme="bigpanda"] header { background: #333; border-bottom-color: #272727; }
+:root[data-theme="bigpanda"] header h1, :root[data-theme="bigpanda"] header h1 a.home { color: #fefefe; }
+:root[data-theme="bigpanda"] header .meta { color: #cfcfcf; }
+:root[data-theme="bigpanda"] section { border-radius: 0; border-color: #d3deed; }
+:root[data-theme="bigpanda"] th { background: #5e789a; color: #fefefe; }
+:root[data-theme="bigpanda"] th.sortable:hover { color: #fff; background: #49668d; }
+:root[data-theme="bigpanda"] .matrix td a, :root[data-theme="bigpanda"] #jobs td a { color: #355681; }
+:root[data-theme="bigpanda"] .tile { border-radius: 0; }
+:root[data-theme="bigpanda"] .badge { border-radius: 3px; }
+:root[data-theme="bigpanda"] nav.tabs button.active { border-bottom-color: #355681; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
+  padding: 14px 20px; background: var(--panel); border-bottom: 1px solid var(--line);
+  position: sticky; top: 0; z-index: 5; }
+header h1 { font-size: 18px; margin: 0; }
+header h1 a.home { color: inherit; text-decoration: none; }
+.menu { position: relative; color: var(--fg); }
+.menu > summary { list-style: none; cursor: pointer; border: 1px solid var(--line); border-radius: 5px; padding: 4px 8px; background: var(--panel); }
+.menu > summary::-webkit-details-marker { display: none; }
+.menu > summary::after { content: ' ▾'; color: var(--muted); }
+.menu-list { position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 0; min-width: 200px; box-shadow: 0 4px 14px rgba(0,0,0,.15); }
+.menu-list label { display: flex; gap: 8px; align-items: center; padding: 4px 12px; cursor: pointer; white-space: nowrap; }
+.menu-list label:hover { background: var(--hover); }
+.menu-list .all { border-bottom: 1px solid var(--line); margin-bottom: 4px; padding-bottom: 6px; }
+.menu-list .down { color: var(--s-failed); }
+header .meta { color: var(--muted); font-size: 13px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+nav.tabs { display: flex; gap: 4px; padding: 0 20px; background: var(--panel); border-bottom: 1px solid var(--line); }
+nav.tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 8px 14px; color: var(--muted); }
+nav.tabs button:hover { color: var(--fg); background: none; }
+nav.subtabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
+nav.subtabs button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+nav.subtabs .n { color: var(--muted); font-size: 12px; margin-left: 4px; }
+nav.subtabs button.active .n { color: inherit; opacity: .8; }
+nav.tabs button.active { color: var(--fg); border-bottom-color: var(--accent); font-weight: 600; }
+.procs td.cell { text-align: right; }
+.procs td.missing { color: var(--line); text-align: center; }
+.procs tr.bad td { color: var(--s-failed); }
+#queues-table td.ces { white-space: normal; min-width: 180px; }
+#queues-table .ce { display: inline-block; margin-right: 8px; }
+#queues-table .ce.off { color: var(--s-failed); text-decoration: line-through; }
+#queues-table td.comment { white-space: normal; min-width: 200px; max-width: 360px; color: var(--muted); font-size: 12px; }
+#queues-table .stale { color: var(--s-failed); }
+#queues-cric .stale { color: var(--s-failed); }
+/* density */
+:root[data-density="compact"] body { font-size: 13px; line-height: 1.3; }
+:root[data-density="compact"] th, :root[data-density="compact"] td { padding: 2px 6px; }
+:root[data-density="compact"] section { padding: 8px 10px; margin-bottom: 10px; }
+:root[data-density="compact"] section h2 { margin-bottom: 6px; font-size: 14px; }
+:root[data-density="compact"] main { padding: 10px 12px 30px; }
+:root[data-density="compact"] header { padding: 8px 12px; }
+:root[data-density="compact"] .tile { padding: 4px 10px; }
+:root[data-density="compact"] .tile .n { font-size: 17px; }
+:root[data-density="compact"] .tiles { gap: 6px; }
+/* width */
+:root[data-width="full"] main { max-width: none; }
+/* layout: summary/harvester sections side by side; tiles and the job list keep the full width */
+:root[data-layout="grid"] #tab-summary, :root[data-layout="grid"] #tab-harv, :root[data-layout="grid"] #tab-procs {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(560px, 100%), 1fr)); gap: 16px; align-items: start; }
+:root[data-layout="grid"] #tab-summary > section, :root[data-layout="grid"] #tab-harv > section,
+:root[data-layout="grid"] #tab-procs > section { margin-bottom: 0; min-width: 0; }
+:root[data-layout="grid"] #tab-summary > section:has(.tiles), :root[data-layout="grid"] #tab-harv > section:has(.tiles),
+:root[data-layout="grid"] #tab-harv > nav, :root[data-layout="grid"] #tab-harv > #harv-none { grid-column: 1 / -1; }
+:root[data-layout="grid"] [hidden] { display: none !important; }
+.menu-list.style-list { padding: 8px 12px; display: grid; grid-template-columns: max-content 1fr; gap: 6px 10px; align-items: center; min-width: 260px; }
+.style-list span { color: var(--muted); }
+main { padding: 16px 20px 40px; max-width: 1600px; margin: 0 auto; }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; margin-bottom: 16px; }
+section h2 { font-size: 15px; margin: 0 0 10px; }
+.tiles { display: flex; flex-wrap: wrap; gap: 10px; }
+.tile { border: 1px solid var(--line); border-left: 4px solid var(--c, var(--s-other)); border-radius: 6px;
+  padding: 8px 14px; min-width: 120px; cursor: pointer; background: var(--panel); color: inherit; text-align: left; font: inherit; }
+.tile.empty { opacity: .45; }
+.tile.empty .n { font-weight: 400; }
+.tile:hover, .tile.active { background: var(--hover); }
+.tile .n { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tile .l { color: var(--muted); font-size: 12px; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+th { color: var(--muted); font-weight: 600; font-size: 12px; position: sticky; top: 0; background: var(--panel); }
+td.num, th.num { text-align: right; }
+tbody tr:hover { background: var(--hover); }
+.matrix td.num a { display: block; }
+a { color: var(--accent); text-decoration: none; cursor: pointer; }
+a:hover { text-decoration: underline; }
+.zero { color: var(--line); }
+.hint { color: var(--muted); font-size: 12px; margin: -6px 0 10px; }
+:root[data-hints="off"] .hint { display: none; }
+th .arrow { font-size: 10px; margin-left: 2px; }
+.badge[data-s="brokeroff"] { color: #1d4d2c; }
+.badge { display: inline-block; padding: 1px 7px; border-radius: 10px; font-size: 12px; color: #fff; background: var(--c, var(--s-other)); }
+.bar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; min-width: 140px; background: var(--line); }
+.bar span { display: block; background: var(--c); }
+.filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+select, input, button { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: 4px 8px; }
+button { cursor: pointer; }
+button:hover { background: var(--hover); }
+input[type=search] { min-width: 240px; }
+th.sortable { cursor: pointer; user-select: none; }
+th.sortable:hover { color: var(--fg); }
+.pager { display: flex; gap: 8px; align-items: center; margin-top: 10px; color: var(--muted); }
+.err { color: var(--s-failed); max-width: 380px; overflow: hidden; text-overflow: ellipsis; }
+.muted { color: var(--muted); }
+#detail { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: flex; justify-content: flex-end; z-index: 10; }
+#detail[hidden] { display: none; }
+#detail .pane { background: var(--panel); width: min(900px, 100%); height: 100%; overflow-y: auto; padding: 18px 22px; box-shadow: -4px 0 20px rgba(0,0,0,.2); }
+#detail h2 { margin: 0 0 4px; font-size: 18px; }
+dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: 3px 16px; margin: 8px 0 16px; }
+dl.kv dt { color: var(--muted); }
+dl.kv dd { margin: 0; word-break: break-all; }
+pre { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 10px; white-space: pre-wrap; word-break: break-all; font-size: 12px; max-height: 400px; overflow-y: auto; }
+h3 { font-size: 14px; margin: 16px 0 4px; }
+.files td { padding: 3px 8px; }
+.files tr.sel { background: var(--hover); }
+.viewhead { display: flex; justify-content: space-between; gap: 10px; align-items: center; margin-top: 10px; }
+pre.log .f { color: var(--muted); }
+pre.log .ERROR, pre.log .CRITICAL { color: var(--s-failed); }
+pre.log .WARNING { color: var(--s-other); }
+#detail .pane.wide { width: min(1400px, 100%); }
+pre.logview { max-height: calc(100vh - 190px); font-size: 12px; white-space: pre-wrap; }
+.logbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+.logbar input[type=search] { min-width: 200px; }
+</style>
+</head>
+<body>
+<header>
+  <h1><a href="./" class="home" title="start page">arcControlTower monitor</a></h1>
+  <div class="meta">
+    <details class="menu" id="instance" hidden><summary title="aCT instances (hosts) to show"></summary><div class="menu-list"></div></details>
+    <span id="hoststatus"></span>
+    <span id="updated">loading…</span>
+    <details class="menu" id="style-menu"><summary title="layout and colours">Style</summary>
+      <div class="menu-list style-list">
+        <span>theme</span><select data-style="theme"><option value="auto">auto (system)</option><option value="light">light</option><option value="dark">dark</option><option value="solarized-light">solarized light</option><option value="solarized-dark">solarized dark</option><option value="contrast">high contrast</option><option value="bigpanda">BigPanDA</option></select>
+        <span>layout</span><select data-style="layout"><option value="default">stacked</option><option value="grid">grid (side by side)</option></select>
+        <span>density</span><select data-style="density"><option value="default">comfortable</option><option value="compact">compact</option></select>
+        <span>explanations</span><select data-style="hints"><option value="default">shown</option><option value="off">hidden</option></select>
+        <span>width</span><select data-style="width"><option value="default">centered</option><option value="full">full width</option></select>
+      </div>
+    </details>
+    <button id="empty-cols" title="state columns without jobs are hidden in the summary tables"></button>
+    <label title="reload the current tab every 60 seconds"><input type="checkbox" id="auto" checked> auto-refresh 60s</label>
+    <button id="refresh" title="reload the current tab now">Refresh</button>
+  </div>
+</header>
+<nav class="tabs"><button data-tab="" title="overview of aCT jobs by state, site, CE and owner">Summary</button><button data-tab="jobs" title="filterable list of individual jobs">Jobs</button><button data-tab="procs" title="aCT daemon processes running on each instance">Processes</button><button data-tab="harv" title="harvester jobs and workers by queue and resource type">Harvester</button><button data-tab="queues" title="PanDA queues served: CRIC status, CEs, harvester activity, active jobs">Queues</button><button data-tab="logs" title="aCT and harvester log files">Logs</button></nav>
+<main>
+<div id="tab-summary">
+  <section>
+    <h2>By aCT state (arcstate) <span class="muted" id="total"></span></h2>
+    <p class="hint">Jobs in the aCT arcjobs table by aCT's internal state. Click a tile to list those jobs.</p>
+    <div class="tiles" id="tiles"></div>
+  </section>
+
+  <section id="host-sec" hidden>
+    <h2>Host × aCT state</h2>
+    <p class="hint">aCT jobs per aCT instance; the bar shows only active states (tosubmit … finishing).</p>
+    <div class="scroll"><table class="matrix" id="matrix0"></table></div>
+  </section>
+
+  <section id="panda-sec" hidden>
+    <h2>By PanDA status (actpandastatus)</h2>
+    <p class="hint">PanDA jobs handled by aCT, by aCT's view of the PanDA state.</p>
+    <div class="tiles" id="ptiles"></div>
+    <h2 style="margin-top:14px">Site × PanDA status (actpandastatus)</h2>
+    <p class="hint">Per PanDA queue: CRIC queue status, active bar (sent, starting, running, transferring, toresubmit), the rest, and cores used by running jobs (jobs weighted by corecount).</p>
+    <div class="scroll"><table class="matrix" id="matrix4"></table></div>
+    <h2 style="margin-top:14px">actpandastatus × PanDA server status (pandastatus)</h2>
+    <p class="hint">aCT's PanDA state against the state last reported to the PanDA server; mismatches show jobs still being updated.</p>
+    <div class="scroll"><table class="matrix" id="matrix5"></table></div>
+  </section>
+
+  <section>
+    <h2>ARC-CE × aCT state</h2>
+    <p class="hint">aCT jobs per ARC computing element by aCT state.</p>
+    <div class="scroll"><table class="matrix" id="matrix"></table></div>
+  </section>
+
+  <section>
+    <h2>ARC-CE × ARC job state (State)</h2>
+    <p class="hint">aCT jobs per ARC computing element by the job state reported by the ARC-CE.</p>
+    <div class="scroll"><table class="matrix" id="matrix2"></table></div>
+  </section>
+
+  <section>
+    <h2>Owner × aCT state <span class="muted" id="owners-count"></span></h2>
+    <p class="hint">aCT jobs per proxy owner (certificate DN) by aCT state.</p>
+    <div class="scroll"><table class="matrix" id="matrix3"></table></div>
+  </section>
+</div>
+
+<div id="tab-jobs" hidden>
+  <section>
+    <h2>Jobs</h2>
+    <p class="hint">Individual jobs matching the filters; click a column header to sort, an id for details, an appjobid to open BigPanDA.</p>
+    <div class="filters">
+      <select id="f-arcstate"><option value="">all arcstates</option></select>
+      <select id="f-state"><option value="">all ARC states</option></select>
+      <select id="f-cluster"><option value="">all ARC-CEs</option></select>
+      <select id="f-owner"><option value="">all owners</option></select>
+      <select id="f-actpandastatus" hidden><option value="">all PanDA states</option></select>
+      <select id="f-pandastatus" hidden><option value="">all PanDA server states</option></select>
+      <select id="f-site" hidden><option value="">all sites</option></select>
+      <input type="search" id="f-q" placeholder="id, appjobid, name, ARC job ID, owner…">
+      <select id="f-limit"><option>50</option><option selected>100</option><option>250</option><option>1000</option></select>
+      <button id="f-clear" title="remove all job filters (keeps the instance selection)">Clear filters</button>
+    </div>
+    <div class="scroll"><table id="jobs"></table></div>
+    <div class="pager">
+      <button id="prev">&larr; Prev</button>
+      <span id="pageinfo"></span>
+      <span id="joberrors" class="err"></span>
+      <button id="next">Next &rarr;</button>
+    </div>
+  </section>
+</div>
+
+<div id="tab-harv" hidden>
+  <section id="harv-none" hidden><p class="muted">No harvester on the selected aCT instances.</p></section>
+  <p class="hint">Resource type view: SCORE = single core, MCORE = multi core, HIMEM/VHIMEM = high memory, LOMEM = low memory.</p>
+  <nav class="subtabs" id="harv-rtypes" title="resource type"></nav>
+  <section>
+    <h2>Harvester jobs by status <span class="muted" id="harv-total"></span></h2>
+    <p class="hint">PanDA jobs in this host's harvester (job_table) by harvester job status.</p>
+    <div class="tiles" id="harv-tiles"></div>
+  </section>
+  <section id="harv-host-sec" hidden>
+    <h2>Host × harvester job status</h2>
+    <p class="hint">Harvester jobs per aCT instance.</p>
+    <div class="scroll"><table class="matrix" id="harv-m0"></table></div>
+  </section>
+  <section>
+    <h2>prodSourceLabel × harvester job status</h2>
+    <p class="hint">Harvester jobs by prodSourceLabel (managed = production, user = analysis, *test = test jobs).</p>
+    <div class="scroll"><table class="matrix" id="harv-m5"></table></div>
+  </section>
+  <section>
+    <h2>Queue · prodSourceLabel × harvester job status</h2>
+    <p class="hint">Harvester jobs per PanDA queue, split by prodSourceLabel, with cores of running jobs.</p>
+    <div class="scroll"><table class="matrix" id="harv-m1"></table></div>
+  </section>
+  <section>
+    <h2>Job status × subStatus</h2>
+    <p class="hint">Harvester job status against its detailed subStatus.</p>
+    <div class="scroll"><table class="matrix" id="harv-m2"></table></div>
+  </section>
+  <section>
+    <h2>Harvester workers by status <span class="muted" id="harv-wtotal"></span></h2>
+    <p class="hint">Harvester workers (pilots/batch jobs, work_table) by worker status.</p>
+    <div class="tiles" id="harv-wtiles"></div>
+  </section>
+  <section>
+    <h2>Queue · prodSourceLabel × worker status</h2>
+    <p class="hint">Harvester workers per PanDA queue, split by job type (prodSourceLabel).</p>
+    <div class="scroll"><table class="matrix" id="harv-m3"></table></div>
+  </section>
+  <section>
+    <h2>CE × worker status</h2>
+    <p class="hint">Harvester workers per computing element.</p>
+    <div class="scroll"><table class="matrix" id="harv-m4"></table></div>
+  </section>
+</div>
+
+<div id="tab-queues" hidden>
+  <section id="queues-none" hidden><p class="muted">No PanDA queues on the selected aCT instances.</p></section>
+  <section>
+    <h2>PanDA queues by CRIC status <span class="muted" id="queues-count"></span></h2>
+    <p class="hint">Queues in harvester's pq_table or with jobs in aCT, by their status in CRIC (online, test = only test jobs, brokeroff = no new jobs brokered, offline). Click a tile to show only those queues.</p>
+    <div class="tiles" id="queues-tiles"></div>
+  </section>
+  <section>
+    <h2>Queues</h2>
+    <p class="muted" id="queues-cric" style="margin:-6px 0 10px;font-size:12px"></p>
+    <div class="filters">
+      <input type="search" id="queues-q" placeholder="queue, site, cloud, CE…">
+      <label title="show only queues that are not online, have no active CE, or are not in CRIC"><input type="checkbox" id="queues-problems"> only problems</label>
+    </div>
+    <div class="scroll"><table class="matrix" id="queues-table"></table></div>
+  </section>
+</div>
+
+<div id="tab-logs" hidden>
+  <section>
+    <h2>Log files <span class="muted" id="logs-count"></span></h2>
+    <p class="hint">Current aCT and harvester log files; click a name to view its end, filter it, follow it or pick a rotated version.</p>
+    <div class="filters">
+      <select id="logs-dir"><option value="">all log directories</option><option value="aCT">aCT</option><option value="harvester">harvester</option></select>
+      <input type="search" id="logs-q" placeholder="file name, e.g. Submitter, pikolit, panda-submitter…">
+    </div>
+    <p class="muted" id="logs-dirs" style="font-size:12px;margin:0 0 8px"></p>
+    <div class="scroll"><table id="logs-table"></table></div>
+  </section>
+</div>
+
+<div id="tab-procs" hidden>
+  <section>
+    <h2>Single-instance processes <span class="muted" id="procs-count"></span></h2>
+    <p class="hint">aCTMain and the aCT processes running once per instance; cpu is the average since the process started.</p>
+    <div class="scroll"><table class="procs" id="procs-single"></table></div>
+  </section>
+  <section>
+    <h2>Per ARC-CE processes <span class="muted" id="ce-count"></span></h2>
+    <p class="hint">aCT processes started per ARC-CE; cells show uptime, hover for pid, cpu and memory, — means not running.</p>
+    <div class="scroll"><table class="procs" id="procs-ce"></table></div>
+  </section>
+</div>
+</main>
+
+<div id="detail" hidden><div class="pane" id="detail-pane"></div></div>
+
+<script>
+const API = 'api';
+const STATE_COLORS = {
+  submitted: '--s-submitted', submitting: '--s-submitted', tosubmit: '--s-submitted', toresubmit: '--s-submitted',
+  running: '--s-running', finishing: '--s-running', holding: '--s-other',
+  finished: '--s-finished', done: '--s-finished', donefailed: '--s-failed',
+  failed: '--s-failed', lost: '--s-failed',
+  cancelled: '--s-cancelled', cancelling: '--s-cancelled', tocancel: '--s-cancelled', toclean: '--s-cancelled',
+  Queuing: '--s-submitted', Accepted: '--s-submitted', Preparing: '--s-submitted', Submitting: '--s-submitted',
+  Running: '--s-running', Finishing: '--s-running', Hold: '--s-other',
+  Finished: '--s-finished', Failed: '--s-failed', Killed: '--s-cancelled', Deleted: '--s-cancelled',
+  Other: '--s-other', Undefined: '--s-other',
+  // PanDA (actpandastatus / pandastatus)
+  sent: '--s-submitted', starting: '--s-submitted', transferring: '--s-running', tovalidate: '--s-other',
+  tobekilled: '--s-cancelled', donecancelled: '--s-cancelled', closed: '--s-cancelled',
+  // harvester (job_table / work_table)
+  pending: '--s-submitted', ready: '--s-submitted', idle: '--s-other', missed: '--s-failed',
+  // CRIC PanDA queue status / state
+  online: '--s-running', test: '--s-other', brokeroff: '--s-brokeroff', offline: '--s-failed',
+  ACTIVE: '--s-running', INACTIVE: '--s-failed',
+};
+// a theme can set the exact colour of a state with --st-<state>, else the colour of its group
+const color = s => `var(--st-${String(s).replace(/[^\w-]/g, '_')}, var(${STATE_COLORS[s] || '--s-other'}))`;
+const esc = s => s == null ? '' : String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const label = s => s == null ? '(none)' : s;
+const keyOf = s => s == null ? '__none__' : s;
+const badge = s => `<span class="badge" data-s="${esc(s)}" style="--c:${color(s)}">${esc(label(s))}</span>`;
+const $ = id => document.getElementById(id);
+
+function fmtTime(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  const pad = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+function ago(iso) {
+  if (!iso) return '';
+  let s = Math.round((Date.now() - new Date(iso)) / 1000);
+  if (s < 0) s = 0;
+  if (s < 60) return s + 's';
+  if (s < 3600) return Math.floor(s/60) + 'm';
+  if (s < 86400) return Math.floor(s/3600) + 'h' + String(Math.floor(s%3600/60)).padStart(2,'0');
+  return Math.floor(s/86400) + 'd' + Math.floor(s%86400/3600) + 'h';
+}
+function fmtDur(sec) {
+  if (sec == null) return '';
+  const h = Math.floor(sec/3600), m = Math.floor(sec%3600/60), s = sec%60;
+  return h ? `${h}h${String(m).padStart(2,'0')}m` : m ? `${m}m${String(s).padStart(2,'0')}s` : `${s}s`;
+}
+
+function ownerName(dn) {
+  if (!dn) return '(none)';
+  const cns = [...dn.matchAll(/\/CN=([^/]+)/g)].map(m => m[1]).filter(c => !/^\d+$/.test(c) && !/^(proxy|limited proxy)$/i.test(c));
+  return cns.length ? cns[cns.length - 1] : dn;
+}
+
+async function getJSON(url) {
+  const r = await fetch(url);
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.error || r.statusText);
+  return body;
+}
+
+// ---------- state ----------
+const FILTERS = ['arcstate', 'state', 'cluster', 'owner', 'actpandastatus', 'pandastatus', 'site'];
+const NO_FILTERS = Object.fromEntries(FILTERS.map(f => [f, '']));
+let panda = false, multi = false;
+// host: selected aCT instance ('' = all), kept when filters are cleared
+// tab: '' = jobs, 'procs' = processes
+// rtype: harvester resource type view ('' = all)
+const params = { tab: '', rtype: '', qstatus: '', host: '', ...NO_FILTERS, q: '', sort: 'id', order: 'desc', limit: 100, offset: 0 };
+let summaryRows = [], summaryData = null, allHosts = [];
+// aCT instance selection: params.host is a comma separated list of hosts, '' = all
+const selectedHosts = () => params.host ? params.host.split(',') : allHosts;
+const manyHosts = () => multi && selectedHosts().length > 1;
+
+function renderInstanceMenu(hosts) {
+  const sel = selectedHosts();
+  const summary = $('instance').querySelector('summary');
+  summary.textContent = !params.host ? 'all aCT instances' : sel.length <= 2 ? sel.join(', ') : `${sel.length} aCT instances`;
+  const list = $('instance').querySelector('.menu-list');
+  list.innerHTML = `<label class="all"><input type="checkbox" data-all ${params.host ? '' : 'checked'}> all aCT instances</label>` +
+    hosts.map(h => `<label${h.ok ? '' : ` class="down" title="${esc(h.error)}"`}><input type="checkbox" value="${esc(h.name)}" ${sel.includes(h.name) ? 'checked' : ''}> ${esc(h.name)}${h.ok ? '' : ' ✕'}</label>`).join('');
+  list.querySelectorAll('input').forEach(cb => cb.onchange = () => {
+    let pick;
+    if (cb.dataset.all !== undefined) pick = cb.checked ? [] : [allHosts[0]];
+    else {
+      pick = [...list.querySelectorAll('input[value]:checked')].map(x => x.value);
+      if (!pick.length) { cb.checked = true; return; }  // keep at least one instance
+      if (pick.length === allHosts.length) pick = [];
+    }
+    setFilter({ host: pick.join(',') });
+  });
+}
+document.addEventListener('click', e => document.querySelectorAll('details.menu[open]').forEach(m => { if (!m.contains(e.target)) m.open = false; }));
+document.querySelectorAll('#style-menu select').forEach(sel => {
+  sel.value = lookStyle[sel.dataset.style] || sel.options[0].value;
+  sel.onchange = () => {
+    lookStyle[sel.dataset.style] = sel.value;
+    applyStyle(lookStyle);
+    try { localStorage.setItem('actweb.style', JSON.stringify(lookStyle)); } catch (e) {}
+  };
+});
+
+// job links: #job/<host>/<id> (or #job/<id> for the default host) for ARC jobs, #pjob/... with the
+// pandajobs id for PanDA jobs without an ARC job; returns {kind, host, id} or null
+function readHash() {
+  const h = location.hash.slice(1);
+  const m = h.match(/^(p?job)\/(?:([^/]+)\/)?(\d+)/);
+  const qs = new URLSearchParams(m ? '' : h);
+  for (const k of Object.keys(params)) if (qs.has(k)) params[k] = (k === 'limit' || k === 'offset') ? +qs.get(k) : qs.get(k);
+  return m ? { kind: m[1], host: m[2] ? decodeURIComponent(m[2]) : '', id: +m[3] } : null;
+}
+const jobLink = (host, id) => `#job/${host ? encodeURIComponent(host) + '/' : ''}${id}`;
+const pjobLink = (host, id) => `#pjob/${host ? encodeURIComponent(host) + '/' : ''}${id}`;
+const openJob = job => job.kind === 'pjob' ? showPandaJob(job) : showJob(job);
+const hostQS = host => host ? '?host=' + encodeURIComponent(host) : '';
+function writeHash() {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== '' && !(k === 'offset' && v === 0)) qs.set(k, v);
+  history.replaceState(null, '', '#' + qs.toString());
+}
+
+// ---------- summary ----------
+function group(rows, key) {
+  const m = new Map();
+  for (const r of rows) m.set(r[key], (m.get(r[key]) || 0) + r.n);
+  return [...m.entries()].sort((a, b) => b[1] - a[1]);
+}
+
+function renderSummary(data) {
+  summaryData = data;
+  const hosts = data.hosts || [];
+  multi = hosts.length > 1;
+  allHosts = hosts.map(h => h.name);
+  const sel = selectedHosts().filter(h => allHosts.includes(h));
+  params.host = sel.length === allHosts.length ? '' : sel.join(',');
+  const rows = params.host ? data.rows.filter(r => sel.includes(r.host)) : data.rows;
+  summaryRows = rows;
+  const total = rows.reduce((a, r) => a + r.n, 0);
+  $('total').textContent = `— ${total} jobs`;
+  $('updated').textContent = 'updated ' + fmtTime(data.time);
+
+  const bad = hosts.filter(h => !h.ok);
+  $('hoststatus').innerHTML = multi ? `${hosts.length - bad.length}/${hosts.length} hosts` +
+    bad.map(h => ` <span class="err" title="${esc(h.error)}">✕ ${esc(h.name)}</span>`).join('') : bad.length ? `<span class="err">${esc(bad[0].error)}</span>` : '';
+  $('instance').hidden = !multi;
+  $('host-sec').hidden = !manyHosts();
+  if (multi) renderInstanceMenu(hosts);
+
+  // all known states (incl. zero counts) followed by any unknown ones present in the DB
+  const allStates = (known = [], key) => {
+    const counts = new Map(group(rows, key));
+    return [...known.map(s => [s, counts.get(s) || 0]),
+            ...[...counts].filter(([s]) => !known.includes(s))];
+  };
+  const byArc = allStates(data.arcstates, 'arcstate');
+  const byState = allStates(data.states, 'State');
+  if (multi) {
+    const byHost = { key: 'host', filt: 'host', name: label, title: 'host', barStates: ACTIVE_ARC };
+    renderMatrix($('matrix0'), rows, byHost, 'arcstate', byArc.map(x => x[0]));
+  }
+  // running cores (PanDA only: the summary rows carry the summed corecount)
+  const arcCores = rows.some(r => r.cores != null)
+    ? { running: rows.filter(r => r.arcstate === 'running').reduce((a, r) => a + (r.cores ?? r.n), 0) } : {};
+  renderTiles($('tiles'), byArc, 'arcstate', arcCores);
+
+  const clusterNames = Object.fromEntries(rows.map(r => [r.cluster, r.clustername]));
+  const byCluster = { key: 'cluster', filt: 'cluster', name: c => clusterNames[c] || '(none)', alpha: true };
+  const byOwner = { key: 'Owner', filt: 'owner', name: ownerName };
+  renderMatrix($('matrix'), rows, byCluster, 'arcstate', byArc.map(x => x[0]));
+  renderMatrix($('matrix2'), rows, byCluster, 'State', byState.map(x => x[0]));
+  renderMatrix($('matrix3'), rows, byOwner, 'arcstate', byArc.map(x => x[0]));
+  const owners = group(rows, 'Owner');
+  $('owners-count').textContent = `— ${owners.length} owners`;
+  fillSelect($('f-owner'), owners.map(x => x[0]), 'all owners', params.owner, ownerName);
+  fillSelect($('f-arcstate'), byArc.map(x => x[0]), 'all arcstates', params.arcstate);
+  fillSelect($('f-state'), byState.map(x => x[0]), 'all ARC states', params.state);
+  fillSelect($('f-cluster'), group(rows, 'cluster').map(x => x[0]).sort((x, y) => byCluster.name(x).localeCompare(byCluster.name(y), undefined, { sensitivity: 'base' })), 'all ARC-CEs', params.cluster, byCluster.name);
+
+  panda = !!data.actpandastates;
+  $('panda-sec').hidden = $('f-actpandastatus').hidden = $('f-pandastatus').hidden = $('f-site').hidden = !panda;
+  if (panda) {
+    const byAct = allStates(data.actpandastates, 'actpandastatus');
+    const byPanda = allStates(data.pandastates, 'pandastatus');
+    renderTiles($('ptiles'), byAct, 'actpandastatus');
+    // extra column: CRIC status of the queue (the same on all aCT instances)
+    const qs = data.queuestatus || {};
+    const bySite = { key: 'siteName', filt: 'site', name: label, title: 'site', alpha: true, coresOf: 'running',
+      extra: { head: '<th title="PanDA queue status in CRIC">queue status</th>',
+               cell: c => `<td>${c in qs ? badge(qs[c]) : '<span class="muted">—</span>'}</td>` } };
+    renderMatrix($('matrix4'), rows, bySite, 'actpandastatus', byAct.map(x => x[0]));
+    fillSelect($('f-site'), group(rows, 'siteName').map(x => x[0]).sort((x, y) => String(x ?? '').localeCompare(String(y ?? ''), undefined, { sensitivity: 'base' })), 'all sites', params.site);
+    const byActDim = { key: 'actpandastatus', filt: 'actpandastatus', name: label, title: 'actpandastatus' };
+    renderMatrix($('matrix5'), rows, byActDim, 'pandastatus', byPanda.map(x => x[0]));
+    fillSelect($('f-actpandastatus'), byAct.map(x => x[0]), 'all PanDA states', params.actpandastatus);
+    fillSelect($('f-pandastatus'), byPanda.map(x => x[0]), 'all PanDA server states', params.pandastatus);
+  }
+}
+
+// cores: optional {state: number of cores}, shown on those tiles
+function renderTiles(box, counts, filt, cores = {}) {
+  box.innerHTML = counts.map(([s, n]) =>
+    `<button class="tile${params[filt] === keyOf(s) ? ' active' : ''}${n ? '' : ' empty'}" style="--c:${color(s)}" data-v="${esc(keyOf(s))}">
+       <div class="n">${n}</div><div class="l">${esc(label(s))}</div>${s in cores ? `<div class="l" title="each job weighted by its corecount">${cores[s]} cores</div>` : ''}</button>`).join('') || '<span class="muted">no jobs</span>';
+  if (!filt) return;  // display only (harvester tab)
+  box.dataset.filt = filt;
+  box.querySelectorAll('.tile').forEach(t => t.onclick = () => {
+    const v = params[filt] === t.dataset.v && params.tab === 'jobs' ? '' : t.dataset.v;
+    showTab('jobs', false);
+    setFilter({ [filt]: v });
+  });
+}
+
+const ACTIVE_PANDA = ['sent', 'starting', 'running', 'transferring', 'toresubmit'];
+const ACTIVE_ARC = ['tosubmit', 'submitting', 'submitted', 'running', 'holding', 'finishing'];
+function renderMatrix(table, rows, dim, key, states) {
+  if (!showEmptyCols) states = states.filter(s => rows.some(r => r[key] === s && r.n));
+  const groups = group(rows, dim.key);
+  if (dim.alpha) groups.sort((x, y) => String(dim.name(x[0]) ?? '').localeCompare(String(dim.name(y[0]) ?? ''), undefined, { sensitivity: 'base' }));
+  const cell = new Map();
+  for (const r of rows) {
+    const k = keyOf(r[dim.key]) + '\u0000' + keyOf(r[key]);
+    cell.set(k, (cell.get(k) || 0) + r.n);
+  }
+  const colTotals = states.map(s => rows.filter(r => r[key] === s).reduce((a, r) => a + r.n, 0));
+  // optional extra column: cores of the jobs in state dim.coresOf (each job weighted by its corecount)
+  const coresState = dim.coresOf && rows.some(r => r.cores != null) ? dim.coresOf : null;
+  const cores = new Map();
+  let coresTotal = 0;
+  if (coresState) for (const r of rows) if (r[key] === coresState) {
+    const k = keyOf(r[dim.key]);
+    cores.set(k, (cores.get(k) || 0) + (r.cores ?? r.n));
+    coresTotal += r.cores ?? r.n;
+  }
+  const coresTd = (n, f) => n ? `<td class="num"><a data-f='${esc(JSON.stringify({...f, [filt]: coresState}))}'>${n}</a></td>` : '<td class="num zero">0</td>';
+  const filt = key === 'State' ? 'state' : key;
+  // actpandastatus: split the distribution into active states and the rest
+  const barGroups = dim.barStates ? [dim.barStates]
+    : key === 'actpandastatus' ? [ACTIVE_PANDA, states.filter(s => !ACTIVE_PANDA.includes(s))]
+    : [states];
+  const barHead = barGroups.length > 1 ? '<th data-nosort>active</th><th data-nosort>other</th>' : '<th data-nosort>distribution</th>';
+  let h = `<thead><tr><th>${dim.title || (dim.key === 'cluster' ? 'ARC-CE' : dim.key)}</th>${dim.extra ? dim.extra.head : ''}${barHead}` + states.map(s => `<th class="num">${badge(s)}</th>` + (s === coresState ? `<th class="num" title="cores of ${esc(coresState)} jobs, each weighted by its corecount"><span class="badge" style="--c:${color(coresState)}">${esc(coresState)} cores</span></th>` : '')).join('') + '<th class="num">total</th></tr></thead><tbody>';
+  for (const [c, tot] of groups) {
+    const bars = barGroups.map(g => {
+      const ns = g.map(s => [s, cell.get(keyOf(c) + '\u0000' + keyOf(s)) || 0]);
+      const sub = ns.reduce((a, [, n]) => a + n, 0);
+      const segs = ns.map(([s, n]) => n ? `<span style="--c:${color(s)};width:${100*n/sub}%" title="${esc(label(s))}: ${n}"></span>` : '').join('');
+      return `<td><div class="bar" title="${sub} jobs">${segs}</div></td>`;
+    }).join('');
+    h += `<tr><td><a data-f='${esc(JSON.stringify({[dim.filt]: keyOf(c)}))}' title="${esc(c)}">${esc(dim.name(c))}</a></td>${dim.extra ? dim.extra.cell(c) : ''}${bars}`;
+    h += states.map(s => { const n = cell.get(keyOf(c) + '\u0000' + keyOf(s)) || 0;
+      return (n ? `<td class="num"><a data-f='${esc(JSON.stringify({[dim.filt]: keyOf(c), [filt]: keyOf(s)}))}'>${n}</a></td>` : '<td class="num zero">0</td>') +
+        (s === coresState ? coresTd(cores.get(keyOf(c)) || 0, {[dim.filt]: keyOf(c)}) : ''); }).join('');
+    h += `<td class="num"><b>${tot}</b></td></tr>`;
+  }
+  h += '<tr><td><b>total</b></td>' + '<td></td>'.repeat(barGroups.length + (dim.extra ? 1 : 0)) + states.map((s, i) => (colTotals[i] ? `<td class="num"><a data-f='${esc(JSON.stringify({[filt]: keyOf(s)}))}'><b>${colTotals[i]}</b></a></td>` : '<td class="num zero">0</td>') +
+         (s === coresState ? coresTd(coresTotal, {}).replace(/(<a[^>]*>)(\d+)/, '$1<b>$2</b>') : '')).join('') +
+       `<td class="num"><b>${colTotals.reduce((a, b) => a + b, 0)}</b></td></tr></tbody>`;
+  table.innerHTML = h;
+  sortableTable(table);
+  if (dim.static) { table.querySelectorAll('a[data-f]').forEach(a => a.replaceWith(...a.childNodes)); return; }
+  table.querySelectorAll('a[data-f]').forEach(a => a.onclick = () => {
+    showTab('jobs', false);
+    setFilter({ ...NO_FILTERS, ...JSON.parse(a.dataset.f) });
+  });
+}
+
+function fillSelect(sel, values, allLabel, current, fmt = label) {
+  sel.innerHTML = `<option value="">${allLabel}</option>` +
+    values.map(v => `<option value="${esc(keyOf(v))}">${esc(fmt(v))}</option>`).join('');
+  if (current && ![...sel.options].some(o => o.value === current)) sel.add(new Option(current + ' (0)', current));
+  sel.value = current;
+}
+
+// ---------- job list ----------
+// [sort column, header, render, css class, shown when (default always), not sortable]
+const ALL_COLS = [
+  ['host', 'host', r => esc(r.host), '', manyHosts, true],
+  ['id', 'id', r => r.id != null ? `<a href="${jobLink(r.host, r.id)}">${r.id}</a>`
+    : r.pjid != null ? `<a href="${pjobLink(r.host, r.pjid)}" title="PanDA job without an ARC job (not created yet, or already cleaned)">PanDA</a>` : '', 'num'],
+  // with PanDA the appjobid is the PanDA ID: link it to BigPanDA
+  ['appjobid', 'appjobid', r => panda && /^\d+$/.test(r.appjobid ?? '')
+    ? `<a href="https://bigpanda.cern.ch/job?pandaid=${encodeURIComponent(r.appjobid)}" target="_blank" rel="noopener" title="open in BigPanDA">${esc(r.appjobid)}</a>`
+    : esc(r.appjobid), 'num'],
+  ['jobname', 'name', r => `<span title="${esc(r.jobname)}">${esc(r.jobname && r.jobname.length > 50 ? r.jobname.slice(0, 48) + '…' : r.jobname)}</span>`],
+  ['arcstate', 'arcstate', r => badge(r.arcstate)],
+  ['State', 'ARC state', r => badge(r.State)],
+  ['actpandastatus', 'PanDA', r => badge(r.actpandastatus), '', () => panda],
+  ['pandastatus', 'PanDA srv', r => badge(r.pandastatus), '', () => panda],
+  ['cluster', 'ARC-CE', r => `<span title="${esc(r.cluster)}">${esc(r.clustername)}</span>`],
+  ['Owner', 'owner', r => `<span title="${esc(r.Owner)}">${esc(ownerName(r.Owner))}</span>`],
+  ['created', 'created', r => `<span title="${fmtTime(r.created)}">${ago(r.created)} ago</span>`],
+  ['tstate', 'in state', r => `<span title="${fmtTime(r.tstate)}">${ago(r.tstate)}</span>`],
+  ['tarcstate', 'last check', r => `<span title="${fmtTime(r.tarcstate)}">${ago(r.tarcstate)}</span>`],
+  ['UsedTotalWallTime', 'wall', r => fmtDur(r.UsedTotalWallTime), 'num'],
+  ['UsedTotalCPUTime', 'cpu', r => fmtDur(r.UsedTotalCPUTime), 'num'],
+  ['ExitCode', 'exit', r => r.ExitCode ?? '', 'num'],
+  ['attemptsleft', 'att.', r => r.attemptsleft ?? '', 'num'],
+  ['LocalIDFromManager', 'batch id', r => esc(r.LocalIDFromManager)],
+  ['Error', 'error', r => r.Error ? `<span class="err" title="${esc(r.Error)}">${esc(r.Error.slice(0, 60))}</span>` : ''],
+];
+
+async function loadJobs() {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== '' && !['tab', 'rtype', 'qstatus'].includes(k)) qs.set(k, v);
+  try {
+    const data = await getJSON(`${API}/jobs?${qs}`);
+    renderJobs(data);
+  } catch (e) {
+    $('jobs').innerHTML = `<tr><td class="err">Error: ${esc(e.message)}</td></tr>`;
+  }
+}
+
+function renderJobs(data) {
+  const COLS = ALL_COLS.filter(c => !c[4] || c[4]());
+  const arrow = c => params.sort === c ? (params.order === 'asc' ? ' ▲' : ' ▼') : '';
+  let h = '<thead><tr>' + COLS.map(([c, l, , cls, , nosort]) => nosort ? `<th class="${cls || ''}">${l}</th>` : `<th class="sortable ${cls || ''}" data-sort="${c}">${l}${arrow(c)}</th>`).join('') + '</tr></thead><tbody>';
+  h += data.jobs.map(r => '<tr>' + COLS.map(([, , f, cls]) => `<td class="${cls || ''}">${f(r)}</td>`).join('') + '</tr>').join('');
+  if (!data.jobs.length) h += `<tr><td colspan="${COLS.length}" class="muted">no jobs match</td></tr>`;
+  $('jobs').innerHTML = h + '</tbody>';
+  $('jobs').querySelectorAll('th[data-sort]').forEach(th => th.onclick = () => {
+    const c = th.dataset.sort;
+    setFilter(params.sort === c ? { order: params.order === 'asc' ? 'desc' : 'asc' } : { sort: c, order: 'desc' }, false);
+  });
+  const from = data.total ? data.offset + 1 : 0, to = data.offset + data.jobs.length;
+  $('pageinfo').textContent = `${from}–${to} of ${data.total}`;
+  $('prev').disabled = data.offset === 0;
+  $('next').disabled = to >= data.total;
+  $('joberrors').textContent = (data.errors || []).length ? 'incomplete: ' + data.errors.join('; ') : '';
+}
+
+function setFilter(changes, resetOffset = true) {
+  const hostChanged = 'host' in changes && changes.host !== params.host;
+  Object.assign(params, changes);
+  if (params.tab !== 'jobs') {
+    writeHash();
+    if (hostChanged && !params.tab && summaryData) renderSummary(summaryData);
+    if (hostChanged && params.tab === 'procs' && procsData) renderProcs(procsData);
+    if (hostChanged && params.tab === 'harv' && harvData) renderHarvester(harvData);
+    if (hostChanged && params.tab === 'queues' && queuesData) renderQueues(queuesData);
+    if (hostChanged && params.tab === 'logs' && logsData) renderLogs(logsData);
+    return;
+  }
+  if (hostChanged && summaryData) renderSummary(summaryData);
+  if (resetOffset) params.offset = 0;
+  writeHash();
+  syncInputs();
+  loadJobs();
+  for (const box of [$('tiles'), $('ptiles')])
+    box.querySelectorAll('.tile').forEach(t => t.classList.toggle('active', t.dataset.v === params[box.dataset.filt]));
+}
+
+function syncInputs() {
+  $('f-arcstate').value = params.arcstate; $('f-state').value = params.state;
+  $('f-cluster').value = params.cluster; $('f-owner').value = params.owner;
+  $('f-actpandastatus').value = params.actpandastatus; $('f-pandastatus').value = params.pandastatus; $('f-site').value = params.site; $('f-q').value = params.q; $('f-limit').value = params.limit;
+}
+
+// ---------- job detail ----------
+const DETAIL_FIRST = ['id', 'appjobid', 'arcstate', 'State', 'RestartState', 'cluster', 'clusterlist', 'Queue', 'JobID', 'IDFromEndpoint',
+  'LocalIDFromManager', 'LocalOwner', 'Owner', 'fairshare', 'priority', 'attemptsleft', 'ExitCode', 'ComputingManagerExitCode', 'Error',
+  'created', 'modified', 'tstate', 'tarcstate', 'SubmissionTime', 'StartTime', 'EndTime',
+  'UsedTotalWallTime', 'UsedTotalCPUTime', 'UsedMainMemory', 'RequestedTotalWallTime', 'RequestedTotalCPUTime', 'RequestedSlots',
+  'ExecutionNode', 'WaitingPosition', 'downloadfiles', 'ProxyExpirationTime'];
+
+const PANDA_FIELDS = [['pandaid', 'PanDA ID'], ['actpandastatus', 'actpandastatus'], ['pandastatus', 'pandastatus'],
+  ['jobname', 'site'], ['prodSourceLabel', 'prodSourceLabel'], ['computingElement', 'computingElement'], ['node', 'node'],
+  ['corecount', 'corecount'], ['priority', 'priority'], ['theartbeat', 'last heartbeat'], ['sendhb', 'sendhb'],
+  ['startTime', 'startTime'], ['endTime', 'endTime'], ['error', 'error'], ['id', 'pandajobs id'],
+  ['created', 'created'], ['modified', 'modified']];
+
+function fmtVal(k, v) {
+  if (v == null || v === '') return '<span class="muted">—</span>';
+  if (['arcstate', 'State', 'actpandastatus', 'pandastatus'].includes(k)) return badge(v);
+  if (typeof v === 'string' && /^\d{4}-\d\d-\d\dT/.test(v)) return `${fmtTime(v)} <span class="muted">(${ago(v)} ago)</span>`;
+  if (/^(Used|Requested)Total(Wall|CPU)Time$/.test(k)) return `${fmtDur(v)} <span class="muted">(${v}s)</span>`;
+  if (k === 'UsedMainMemory') return `${v} kB`;
+  return esc(v);
+}
+
+const pandaFieldsHTML = c => `<h3>PanDA job</h3><dl class="kv">${PANDA_FIELDS.filter(([k]) => k in c).map(([k, l]) =>
+  `<dt>${esc(l)}</dt><dd>${k === 'pandaid' ? `<a href="https://bigpanda.cern.ch/job?pandaid=${encodeURIComponent(c.pandaid)}" target="_blank">${esc(c.pandaid)}</a>` : fmtVal(k, c[k])}</dd>`).join('')}</dl>`;
+
+// job log files aCT keeps per PanDA job (pilot log, ARC gmlog errors, job description),
+// served by actweb itself so they work through the same proxy as the rest of the page
+const JOBLOG_DESC = { out: 'pilot log', log: 'ARC errors (gmlog)', jdl: 'job description' };
+const joblogURL = (pjid, name, download) => `${API}/pandajobs/${pjid}/joblog/${encodeURIComponent(name)}` +
+  (hostQS(curHost) + (download ? '&download=1' : '')).replace(/^&/, '?');
+function jobLogHTML(jl) {
+  if (!jl) return '';
+  if (!jl.files.length) return `<h3>Job logs</h3><span class="muted">none in ${esc(jl.dir)} — the job may never have run</span>`;
+  return `<h3>Job logs</h3><div class="scroll"><table class="files"><tbody>${jl.files.map(f => `<tr data-name="${esc(f.name)}">
+    <td><a class="jlview">${esc(f.name)}</a></td><td class="muted">${esc(JOBLOG_DESC[f.name.split('.').pop()] || '')}</td>
+    <td class="num">${fmtSize(f.size)}</td><td><a href="${joblogURL(jl.pjid, f.name, true)}">download</a></td></tr>`).join('')}</tbody></table></div>
+    <div id="joblogview"></div>`;
+}
+// attach the view links; optionally open the most useful file (ARC errors, else pilot log)
+function wireJobLog(jl, autoView) {
+  const box = $('detail-pane');
+  if (!jl || !jl.files.length) return;
+  const show = name => {
+    box.querySelectorAll('tr[data-name]').forEach(tr => tr.classList.toggle('sel', tr.dataset.name === name));
+    viewText($('joblogview'), joblogURL(jl.pjid, name), joblogURL(jl.pjid, name, true), name);
+  };
+  box.querySelectorAll('a.jlview').forEach(a => a.onclick = () => show(a.closest('tr').dataset.name));
+  if (autoView) {
+    const first = jl.files.find(f => f.name.endsWith('.log')) || jl.files.find(f => f.name.endsWith('.out'));
+    if (first) show(first.name);
+  }
+}
+
+async function showPandaJob({ host, id }) {
+  curHost = host;
+  $('detail').hidden = false;
+  const pane = $('detail-pane');
+  pane.classList.remove('wide'); stopFollow(); curLog = null;
+  pane.innerHTML = `<p class="muted">loading PanDA job…</p>`;
+  try {
+    const d = await getJSON(`${API}/pandajobs/${id}${hostQS(host)}`);
+    const c = d.client;
+    pane.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:start;gap:10px">
+        <div><h2>${multi || host ? esc(d.host) + ' · ' : ''}PanDA job ${esc(c.pandaid)} ${badge(c.actpandastatus)} ${badge(c.pandastatus)}</h2>
+        <div class="muted">${esc(c.jobname)}</div></div>
+        <button id="close">Close ✕</button>
+      </div>
+      <p class="muted">${d.arcjobid ? `ARC job: <a href="${jobLink(host, d.arcjobid)}">${d.arcjobid}</a>`
+        : 'No ARC job: not created yet, reset for resubmission, or already cleaned (aCT keeps the PanDA job until it is archived).'}</p>
+      ${jobLogHTML(d.joblog)}
+      ${pandaFieldsHTML(c)}`;
+    $('close').onclick = closeJob;
+    wireJobLog(d.joblog, true);
+  } catch (e) {
+    pane.innerHTML = `<p class="err">Error: ${esc(e.message)}</p><button id="close">Close</button>`;
+    $('close').onclick = closeJob;
+  }
+}
+
+let curHost = '';  // host of the job shown in the detail pane
+async function showJob({ host, id }) {
+  curHost = host;
+  $('detail').hidden = false;
+  const pane = $('detail-pane');
+  pane.classList.remove('wide'); stopFollow(); curLog = null;
+  pane.innerHTML = `<p class="muted">loading job ${id}…</p>`;
+  try {
+    const d = await getJSON(`${API}/jobs/${id}${hostQS(host)}`);
+    const j = d.job, c = d.client;
+    const rest = Object.keys(j).filter(k => !DETAIL_FIRST.includes(k) && k !== 'clustername').sort();
+    const kv = keys => '<dl class="kv">' + keys.filter(k => k in j).map(k => `<dt>${esc(k)}</dt><dd>${fmtVal(k, j[k])}</dd>`).join('') + '</dl>';
+    pane.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:start;gap:10px">
+        <div><h2>${multi || host ? esc(d.host) + ' · ' : ''}Job ${j.id} ${badge(j.arcstate)} ${badge(j.State)}${c && 'actpandastatus' in c ? ' ' + badge(c.actpandastatus) + ' ' + badge(c.pandastatus) : ''}</h2>
+        <div class="muted">${esc(d.client ? d.client.jobname : '')}</div></div>
+        <button id="close">Close ✕</button>
+      </div>
+      <h3>Output files</h3><div id="files"><span class="muted">loading…</span></div>
+      ${jobLogHTML(d.joblog)}
+      <h3>aCT log <button id="loadlog">Load</button></h3><div id="actlog"></div>
+      <h3>Status</h3>${kv(DETAIL_FIRST)}
+      ${d.proxy ? `<h3>Proxy</h3><dl class="kv"><dt>dn</dt><dd>${esc(d.proxy.dn)}</dd><dt>attribute</dt><dd>${esc(d.proxy.attribute)}</dd><dt>expiry</dt><dd>${fmtVal('t', d.proxy.expirytime)}</dd></dl>` : ''}
+      ${c && 'pandaid' in c ? pandaFieldsHTML(c)
+        : c ?`<h3>Client job</h3><dl class="kv"><dt>client id</dt><dd>${c.id}</dd><dt>name</dt><dd>${esc(c.jobname)}</dd><dt>created</dt><dd>${fmtVal('t', c.created)}</dd></dl>` : ''}
+      <h3>All other fields</h3>${kv(rest)}
+      ${d.jobdescription ? `<h3>Job description</h3><pre>${esc(d.jobdescription)}</pre>` : ''}`;
+    $('close').onclick = closeJob;
+    $('loadlog').onclick = () => loadActLog(id);
+    wireJobLog(d.joblog, false);  // the output files viewer already opens a file
+    loadFiles(id);
+  } catch (e) {
+    pane.innerHTML = `<p class="err">Error: ${esc(e.message)}</p><button id="close">Close</button>`;
+    $('close').onclick = closeJob;
+  }
+}
+function fmtSize(n) {
+  if (n < 1024) return n + ' B';
+  const u = ['kB', 'MB', 'GB', 'TB'];
+  let i = -1;
+  do { n /= 1024; i++; } while (n >= 1024 && i < u.length - 1);
+  return n.toFixed(n < 10 ? 1 : 0) + ' ' + u[i];
+}
+const fileURL = (id, path, download) => `${API}/jobs/${id}/files/` + path.split('/').map(encodeURIComponent).join('/') +
+  (hostQS(curHost) + (download ? '&download=1' : '')).replace(/^&/, '?');
+
+async function loadFiles(id) {
+  const box = $('files');
+  try {
+    const d = await getJSON(`${API}/jobs/${id}/files${hostQS(curHost)}`);
+    if (!d.exists) {
+      box.innerHTML = `<span class="muted">No output directory${d.dir ? ' (' + esc(d.dir) + ')' : ''} — outputs are only present once aCT has fetched the job and until it is cleaned.</span>`;
+      return;
+    }
+    box.innerHTML = `<div class="muted">${esc(d.dir)}</div>
+      <div class="scroll"><table class="files"><tbody>${d.files.map(f => `<tr data-path="${esc(f.path)}">
+        <td><a class="view">${esc(f.path)}</a></td><td class="num">${fmtSize(f.size)}</td>
+        <td class="muted">${fmtTime(f.mtime)}</td><td><a href="${fileURL(id, f.path, true)}">download</a></td></tr>`).join('') ||
+        '<tr><td class="muted">empty</td></tr>'}</tbody></table></div>
+      ${d.truncated ? '<div class="muted">listing truncated</div>' : ''}<div id="fileview"></div>`;
+    box.querySelectorAll('a.view').forEach(a => a.onclick = () => viewFile(id, a.closest('tr').dataset.path));
+    // show the most useful file straight away: ARC errors log, else the job stdout
+    const first = d.files.find(f => f.path === 'arc/errors') || d.files.find(f => /\.(out|err|log)$/.test(f.path));
+    if (first) viewFile(id, first.path);
+  } catch (e) {
+    box.innerHTML = `<span class="err">Error: ${esc(e.message)}</span>`;
+  }
+}
+
+function viewFile(id, path) {
+  $('files').querySelectorAll('tr[data-path]').forEach(tr => tr.classList.toggle('sel', tr.dataset.path === path));
+  return viewText($('fileview'), fileURL(id, path), fileURL(id, path, true), path);
+}
+
+// show a text file from url in view (binary or large files: download link only)
+async function viewText(view, url, dlurl, path) {
+  view.innerHTML = '<span class="muted">loading…</span>';
+  try {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
+    const head = `<div class="viewhead"><b>${esc(path)}</b><span><a href="${url}" target="_blank">open raw</a> · <a href="${dlurl}">download</a></span></div>`;
+    if (!(r.headers.get('Content-Type') || '').startsWith('text/')) {
+      view.innerHTML = head + '<p class="muted">Binary or large file — use download.</p>';
+      return;
+    }
+    view.innerHTML = head + `<pre>${esc(await r.text()) || '<span class="muted">(empty)</span>'}</pre>`;
+  } catch (e) {
+    view.innerHTML = `<span class="err">Error: ${esc(e.message)}</span>`;
+  }
+}
+
+async function loadActLog(id) {
+  const box = $('actlog');
+  box.innerHTML = '<span class="muted">searching aCT logs…</span>';
+  try {
+    const d = await getJSON(`${API}/jobs/${id}/actlog${hostQS(curHost)}`);
+    if (!d.lines.length) { box.innerHTML = '<span class="muted">no log lines found for this job</span>'; return; }
+    box.innerHTML = (d.truncated ? '<div class="muted">only the most recent lines are shown</div>' : '') +
+      '<pre class="log">' + d.lines.map(l => {
+        const lvl = (l.line.match(/\[(DEBUG|INFO|WARNING|ERROR|CRITICAL)\]/) || [])[1] || '';
+        return `<span class="${lvl}"><span class="f">${esc(l.file.replace(/\.log.*$/, ''))}</span> ${esc(l.line)}</span>`;
+      }).join('\n') + '</pre>';
+  } catch (e) {
+    box.innerHTML = `<span class="err">Error: ${esc(e.message)}</span>`;
+  }
+}
+
+function closeJob() { $('detail').hidden = true; $('detail-pane').classList.remove('wide'); stopFollow(); writeHash(); }
+$('detail').onclick = e => { if (e.target.id === 'detail') closeJob(); };
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('detail').hidden) closeJob(); });
+window.addEventListener('hashchange', () => { const job = readHash(); if (job) openJob(job); });
+
+// ---------- client-side sorting of summary/harvester/processes tables ----------
+// click a header to sort (numbers descending first, text ascending), again to reverse.
+// The sort is kept per table across refreshes; the "total" row stays last, rows spanning
+// several columns (errors, "no jobs") stay first.
+const tableSort = {};
+function sortableTable(table) {
+  const head = table.tHead && table.tHead.rows[0];
+  if (!head) return;
+  [...head.cells].forEach((th, i) => {
+    if (th.hasAttribute('data-nosort')) return;
+    th.classList.add('sortable');
+    th.onclick = () => {
+      const cur = tableSort[table.id];
+      const numeric = [...table.tBodies[0].rows].some(r => isNum(cellValue(r.cells[i])));
+      tableSort[table.id] = cur && cur.col === i ? { col: i, dir: -cur.dir } : { col: i, dir: numeric ? -1 : 1 };
+      applySort(table);
+    };
+  });
+  applySort(table);
+}
+const cellValue = c => c ? (c.dataset.sort ?? c.textContent.trim()) : '';
+const isNum = v => v !== '' && !isNaN(v);
+function applySort(table) {
+  const st = tableSort[table.id];
+  const head = table.tHead.rows[0];
+  head.querySelectorAll('.arrow').forEach(a => a.remove());
+  if (!st || st.col >= head.cells.length) return;
+  head.cells[st.col].insertAdjacentHTML('beforeend', `<span class="arrow">${st.dir > 0 ? '▲' : '▼'}</span>`);
+  const body = table.tBodies[0];
+  const rows = [...body.rows];
+  const first = rows.filter(r => [...r.cells].some(c => c.colSpan > 1));
+  const last = rows.filter(r => !first.includes(r) && r.cells[0] && r.cells[0].textContent.trim() === 'total');
+  const data = rows.filter(r => !first.includes(r) && !last.includes(r));
+  data.sort((a, b) => {
+    const x = cellValue(a.cells[st.col]), y = cellValue(b.cells[st.col]);
+    const c = isNum(x) && isNum(y) ? x - y : isNum(x) ? 1 : isNum(y) ? -1 : x.localeCompare(y, undefined, { sensitivity: 'base', numeric: true });
+    return c * st.dir;
+  });
+  body.append(...first, ...data, ...last);
+}
+
+// ---------- empty columns toggle (remembered per browser) ----------
+let showEmptyCols = false;
+try { showEmptyCols = localStorage.getItem('actweb.showEmptyCols') === '1'; } catch (e) {}
+function syncEmptyColsButton() {
+  $('empty-cols').textContent = showEmptyCols ? 'hide empty columns' : 'show empty columns';
+}
+$('empty-cols').onclick = () => {
+  showEmptyCols = !showEmptyCols;
+  try { localStorage.setItem('actweb.showEmptyCols', showEmptyCols ? '1' : '0'); } catch (e) {}
+  syncEmptyColsButton();
+  if (summaryData) renderSummary(summaryData);
+  if (harvData) renderHarvester(harvData);
+};
+syncEmptyColsButton();
+
+// ---------- processes ----------
+let procsData = null;
+const PER_CE_ORDER = ['aCTSubmitter', 'aCTStatus', 'aCTFetcher', 'aCTCleaner'];
+function uptime(sec) {
+  if (sec < 3600) return fmtDur(sec);
+  if (sec < 86400) return Math.floor(sec/3600) + 'h' + String(Math.floor(sec%3600/60)).padStart(2, '0') + 'm';
+  return Math.floor(sec/86400) + 'd' + Math.floor(sec%86400/3600) + 'h';
+}
+const procTitle = p => `pid ${p.pid}, up ${uptime(p.etime)}, cpu ${p.cpu}% (average), memory ${fmtSize(p.rss)}`;
+
+function showTab(tab, load = true) {
+  params.tab = tab;
+  $('tab-summary').hidden = tab !== '';
+  $('tab-jobs').hidden = tab !== 'jobs';
+  $('tab-procs').hidden = tab !== 'procs';
+  $('tab-harv').hidden = tab !== 'harv';
+  $('tab-queues').hidden = tab !== 'queues';
+  $('tab-logs').hidden = tab !== 'logs';
+  document.querySelectorAll('nav.tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  writeHash();
+  if (load) refresh();
+}
+document.querySelectorAll('nav.tabs button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
+
+async function loadProcs() {
+  try {
+    renderProcs(await getJSON(`${API}/processes`));
+  } catch (e) {
+    $('updated').textContent = 'error: ' + e.message;
+  }
+}
+
+function renderProcs(data) {
+  procsData = data;
+  $('updated').textContent = 'updated ' + fmtTime(data.time);
+  const hosts = data.hosts || [];
+  multi = hosts.length > 1;
+  allHosts = hosts.map(h => h.name);
+  const sel = selectedHosts().filter(h => allHosts.includes(h));
+  params.host = sel.length === allHosts.length ? '' : sel.join(',');
+  $('instance').hidden = !multi;
+  if (multi) renderInstanceMenu(hosts);
+  const showHost = manyHosts();
+  const selHosts = hosts.filter(h => sel.includes(h.name));
+  const procs = data.processes.filter(p => sel.includes(p.host));
+  const hostTd = h => showHost ? `<td>${esc(h)}</td>` : '';
+  const hostTh = showHost ? '<th>host</th>' : '';
+
+  // single-instance processes, plus a warning row for hosts without aCTMain or not reachable
+  const single = procs.filter(p => !p.cluster);
+  let h = `<thead><tr>${hostTh}<th>process</th><th class="num">pid</th><th class="num">uptime</th><th class="num">cpu % (avg)</th><th class="num">memory</th></tr></thead><tbody>`;
+  for (const hst of selHosts) {
+    if (!hst.ok) h += `<tr class="bad">${hostTd(hst.name)}<td colspan="5">${esc(hst.error)}</td></tr>`;
+    else if (!hst.main) h += `<tr class="bad">${hostTd(hst.name)}<td colspan="5">aCTMain is not running</td></tr>`;
+  }
+  h += single.map(p => `<tr>${hostTd(p.host)}<td>${esc(p.name)}</td><td class="num">${p.pid}</td><td class="num" data-sort="${p.etime}">${uptime(p.etime)}</td>` +
+    `<td class="num">${p.cpu.toFixed(1)}</td><td class="num" data-sort="${p.rss}">${fmtSize(p.rss)}</td></tr>`).join('');
+  $('procs-single').innerHTML = h + '</tbody>';
+  sortableTable($('procs-single'));
+  $('procs-count').textContent = `— ${single.length} processes`;
+
+  // per-CE processes: one row per (host, CE), one column per process type
+  const perCE = procs.filter(p => p.cluster);
+  const types = [...new Set(perCE.map(p => p.name))]
+    .sort((a, b) => (PER_CE_ORDER.indexOf(a) + 1 || 99) - (PER_CE_ORDER.indexOf(b) + 1 || 99) || a.localeCompare(b));
+  const ces = new Map();
+  for (const p of perCE) {
+    const k = p.host + '\u0000' + p.cluster;
+    if (!ces.has(k)) ces.set(k, { host: p.host, cluster: p.cluster, name: p.clustername || p.cluster, procs: {} });
+    ces.get(k).procs[p.name] = p;
+  }
+  const rows = [...ces.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.host.localeCompare(b.host));
+  h = `<thead><tr>${hostTh}<th>ARC-CE</th>` + types.map(t => `<th class="num">${esc(t.replace(/^aCT/, ''))}</th>`).join('') + '</tr></thead><tbody>';
+  h += rows.map(r => `<tr>${hostTd(r.host)}<td><a data-ce='${esc(JSON.stringify({ host: r.host, cluster: r.cluster }))}' title="${esc(r.cluster)}: show jobs">${esc(r.name)}</a></td>` +
+    types.map(t => { const p = r.procs[t];
+      return p ? `<td class="cell" data-sort="${p.etime}" title="${esc(procTitle(p))}">${uptime(p.etime)}</td>` : '<td class="missing" data-sort="-1" title="not running">—</td>'; }).join('') + '</tr>').join('');
+  if (!rows.length) h += `<tr><td colspan="${types.length + 2}" class="muted">no per-CE processes running</td></tr>`;
+  $('procs-ce').innerHTML = h + '</tbody>';
+  sortableTable($('procs-ce'));
+  $('ce-count').textContent = `— ${rows.length} ARC-CEs, ${perCE.length} processes`;
+  $('procs-ce').querySelectorAll('a[data-ce]').forEach(a => a.onclick = () => {
+    const { cluster } = JSON.parse(a.dataset.ce);
+    Object.assign(params, NO_FILTERS, { cluster, offset: 0 });
+    showTab('jobs');
+    syncInputs();
+  });
+}
+
+// ---------- harvester ----------
+let harvData = null;
+async function loadHarvester() {
+  try {
+    renderHarvester(await getJSON(`${API}/harvester`));
+  } catch (e) {
+    $('updated').textContent = 'error: ' + e.message;
+  }
+}
+
+function renderHarvester(data) {
+  harvData = data;
+  $('updated').textContent = 'updated ' + fmtTime(data.time);
+  const hosts = data.hosts || [];
+  multi = hosts.length > 1;
+  allHosts = hosts.map(h => h.name);
+  const sel = selectedHosts().filter(h => allHosts.includes(h));
+  params.host = sel.length === allHosts.length ? '' : sel.join(',');
+  $('instance').hidden = !multi;
+  if (multi) renderInstanceMenu(hosts);
+  $('harv-none').hidden = hosts.some(h => sel.includes(h.name) && (h.available || !h.ok));
+  // queue = PanDA queue split by prodSourceLabel
+  const withQueue = r => ({ ...r, queue: `${label(r.computingSite)} · ${label(r.prodSourceLabel)}` });
+  const allJobs = data.jobs.filter(r => sel.includes(r.host)).map(withQueue);
+  const allWorkers = data.workers.filter(r => sel.includes(r.host)).map(withQueue);
+
+  // resource type views (SCORE, MCORE, SCORE_HIMEM, ...): one button per type present
+  const rtypes = group([...allJobs, ...allWorkers], 'resourceType').map(x => x[0])
+    .sort((a, b) => String(a).localeCompare(String(b)));
+  if (params.rtype && !rtypes.includes(params.rtype === '__none__' ? null : params.rtype)) params.rtype = '';
+  const njobs = rt => allJobs.filter(r => rt === undefined || keyOf(r.resourceType) === rt).reduce((a, r) => a + r.n, 0);
+  $('harv-rtypes').innerHTML = `<button data-rt=""${params.rtype ? '' : ' class="active"'}>all<span class="n">${njobs()}</span></button>` +
+    rtypes.map(rt => `<button data-rt="${esc(keyOf(rt))}"${params.rtype === keyOf(rt) ? ' class="active"' : ''}>${esc(label(rt))}<span class="n">${njobs(keyOf(rt))}</span></button>`).join('');
+  $('harv-rtypes').querySelectorAll('button').forEach(b => b.onclick = () => {
+    params.rtype = b.dataset.rt; writeHash(); renderHarvester(harvData);
+  });
+  const inView = r => !params.rtype || keyOf(r.resourceType) === params.rtype;
+  const jobs = allJobs.filter(inView), workers = allWorkers.filter(inView);
+  // all known states (incl. zero counts) followed by unknown ones present in the DB
+  const allStates = (rows, known = []) => {
+    const counts = new Map(group(rows, 'status'));
+    return [...known.map(s => [s, counts.get(s) || 0]), ...[...counts].filter(([s]) => !known.includes(s))];
+  };
+  const byJob = allStates(jobs, data.jobstates), byWorker = allStates(workers, data.workerstates);
+  const runCores = rows => ({ running: rows.filter(r => r.status === 'running').reduce((a, r) => a + (r.cores ?? r.n), 0) });
+  const total = rows => rows.reduce((a, r) => a + r.n, 0);
+
+  $('harv-total').textContent = `— ${total(jobs)} jobs`;
+  renderTiles($('harv-tiles'), byJob, null, runCores(jobs));
+  $('harv-host-sec').hidden = !manyHosts();
+  if (manyHosts())
+    renderMatrix($('harv-m0'), jobs, { key: 'host', name: label, title: 'host', static: true, coresOf: 'running' }, 'status', byJob.map(x => x[0]));
+  renderMatrix($('harv-m5'), jobs, { key: 'prodSourceLabel', name: label, title: 'prodSourceLabel', alpha: true, static: true, coresOf: 'running' }, 'status', byJob.map(x => x[0]));
+  renderMatrix($('harv-m1'), jobs, { key: 'queue', name: label, title: 'queue · prodSourceLabel', alpha: true, static: true, coresOf: 'running' }, 'status', byJob.map(x => x[0]));
+  const subs = group(jobs, 'subStatus').map(x => x[0]).sort((a, b) => String(a).localeCompare(String(b)));
+  renderMatrix($('harv-m2'), jobs, { key: 'status', name: label, title: 'status', static: true }, 'subStatus', subs);
+
+  $('harv-wtotal').textContent = `— ${total(workers)} workers`;
+  renderTiles($('harv-wtiles'), byWorker, null, runCores(workers));
+  renderMatrix($('harv-m3'), workers, { key: 'queue', name: label, title: 'queue · prodSourceLabel', alpha: true, static: true, coresOf: 'running' }, 'status', byWorker.map(x => x[0]));
+  renderMatrix($('harv-m4'), workers, { key: 'cename', name: label, title: 'CE', alpha: true, static: true, coresOf: 'running' }, 'status', byWorker.map(x => x[0]));
+}
+
+// ---------- PanDA queues ----------
+let queuesData = null;
+const QUEUE_STATUSES = ['online', 'test', 'brokeroff', 'offline'];
+async function loadQueues() {
+  try {
+    renderQueues(await getJSON(`${API}/queues`));
+  } catch (e) {
+    $('updated').textContent = 'error: ' + e.message;
+  }
+}
+// a queue needs attention: not online, not ACTIVE in CRIC, no ACTIVE CE, or unknown to CRIC
+const queueProblem = q => !q.cric || q.status !== 'online' || q.state !== 'ACTIVE' || !q.ces.some(c => c.state === 'ACTIVE');
+const ceHost = url => { try { return new URL(url).hostname; } catch (e) { return url || ''; } };
+const sumN = (m, states) => states.reduce((a, s) => a + ((m[s] || {}).n || 0), 0);
+const epoch = iso => iso ? new Date(iso).getTime() / 1000 : -1;
+
+function renderQueues(data) {
+  queuesData = data;
+  $('updated').textContent = 'updated ' + fmtTime(data.time);
+  const hosts = data.hosts || [];
+  multi = hosts.length > 1;
+  allHosts = hosts.map(h => h.name);
+  const sel = selectedHosts().filter(h => allHosts.includes(h));
+  params.host = sel.length === allHosts.length ? '' : sel.join(',');
+  $('instance').hidden = !multi;
+  if (multi) renderInstanceMenu(hosts);
+  const selHosts = hosts.filter(h => sel.includes(h.name));
+  $('queues-none').hidden = selHosts.some(h => h.available || !h.ok);
+  const showHost = manyHosts();
+
+  // CRIC file age per host: aCTCRICFetcher refreshes it, aCT complains after 1 hour
+  $('queues-cric').innerHTML = selHosts.filter(h => h.ok && h.available).map(h => {
+    const old = h.crictime && Date.now() - new Date(h.crictime) > 3600e3;
+    return (showHost ? esc(h.name) + ': ' : '') + (h.crictime
+      ? `CRIC info <span class="${old ? 'stale' : ''}" title="${esc(h.cricfile)}">from ${fmtTime(h.crictime)} (${ago(h.crictime)} ago)${old ? ' — stale, is aCTCRICFetcher running?' : ''}</span>`
+      : '<span class="stale">no CRIC json (cric.jsonfilename)</span>');
+  }).join(' · ') + (selHosts.some(h => !h.ok) ? ' · ' + selHosts.filter(h => !h.ok).map(h => `<span class="stale">${esc(h.error)}</span>`).join(' · ') : '');
+
+  const all = data.queues.filter(q => sel.includes(q.host));
+  const statusOf = q => q.cric ? (q.status || '(none)') : 'not in CRIC';
+  const counts = new Map(group(all.map(q => ({ s: statusOf(q), n: 1 })), 's'));
+  const tiles = [...QUEUE_STATUSES.map(s => [s, counts.get(s) || 0]), ...[...counts].filter(([s]) => !QUEUE_STATUSES.includes(s))];
+  if (params.qstatus && !counts.has(params.qstatus)) params.qstatus = '';
+  renderTiles($('queues-tiles'), tiles, null);
+  $('queues-tiles').querySelectorAll('.tile').forEach(t => {
+    t.classList.toggle('active', t.dataset.v === params.qstatus);
+    t.onclick = () => { params.qstatus = params.qstatus === t.dataset.v ? '' : t.dataset.v; writeHash(); renderQueues(queuesData); };
+  });
+  $('queues-count').textContent = `— ${all.length} queues`;
+
+  const text = ($('queues-q').value || '').trim().toLowerCase();
+  const rows = all.filter(q => (!params.qstatus || statusOf(q) === params.qstatus) &&
+    (!$('queues-problems').checked || queueProblem(q)) &&
+    (!text || [q.name, q.atlas_site, q.cloud, q.country, q.type, q.resource_type, q.harvester, ...q.ces.map(c => c.endpoint)]
+      .some(v => String(v ?? '').toLowerCase().includes(text))));
+
+  const act = ['sent', 'starting', 'running', 'transferring'];  // active aCT PanDA job states
+  const hostTd = q => showHost ? `<td>${esc(q.host)}</td>` : '';
+  const numTd = (n, title) => n ? `<td class="num"${title ? ` title="${esc(title)}"` : ''}>${n}</td>` : '<td class="num zero">0</td>';
+  const timeTd = (iso, what) => {
+    if (!iso) return '<td class="muted" data-sort="-1">—</td>';
+    const old = Date.now() - new Date(iso) > 3600e3;
+    return `<td data-sort="${epoch(iso)}" title="${esc(what)} ${fmtTime(iso)}"${old ? ' class="stale"' : ''}>${ago(iso)} ago</td>`;
+  };
+  let h = `<thead><tr>${showHost ? '<th>host</th>' : ''}<th>queue</th><th>status</th><th>state</th><th>type</th><th>resource</th>` +
+    '<th class="num" title="cores per job (CRIC corecount)">cores/job</th><th>cloud</th><th>site</th><th data-nosort>CEs</th>' +
+    act.map(s => `<th class="num" title="aCT PanDA jobs in ${s}">${badge(s)}</th>`).join('') +
+    `<th class="num" title="cores of running aCT jobs, each weighted by its corecount"><span class="badge" style="--c:${color('running')}">running cores</span></th>` +
+    `<th class="num" title="harvester workers submitted (incl. idle)">workers ${badge('submitted')}</th><th class="num" title="harvester workers running">workers ${badge('running')}</th>` +
+    '<th class="num" title="harvester pq_table maxWorkers (summed over resource types)">max workers</th>' +
+    '<th title="last time harvester fetched jobs for this queue (pq_table jobFetchTime)">last fetch</th><th title="last time harvester submitted workers (pq_table submitTime)">last submit</th>' +
+    '<th data-nosort>links</th><th>comment</th></tr></thead><tbody>';
+  h += rows.map(q => {
+    const ces = q.ces.map(c => `<span class="ce${c.state === 'ACTIVE' ? '' : ' off'}" title="${esc(c.endpoint)} ${esc(c.queue || '')} · ${esc(c.flavour || '')} · ${esc(c.state || '')}${c.status ? ' · ' + esc(c.status) : ''}">${esc(ceHost(c.endpoint))}</span>`).join('') || '<span class="muted">none</span>';
+    const run = q.jobs.running || {};
+    const w = q.workers || {}, hq = q.harvester_queue || {};
+    const statusTitle = [q.statusSource ? 'set in ' + q.statusSource : '', q.status_reason || ''].filter(Boolean).join(' · ');
+    const enc = encodeURIComponent(q.name);
+    return `<tr>${hostTd(q)}` +
+      `<td><a data-site="${esc(q.name)}" title="show the aCT jobs of this queue">${esc(q.name)}</a></td>` +
+      `<td${statusTitle ? ` title="${esc(statusTitle)}"` : ''}>${q.cric ? badge(q.status) + (q.statusSource ? ' *' : '') : '<span class="err">not in CRIC</span>'}</td>` +
+      `<td>${q.state ? (q.state === 'ACTIVE' ? esc(q.state) : badge(q.state)) : ''}</td><td>${esc(q.type)}</td><td>${esc(q.resource_type)}</td>` +
+      `<td class="num">${q.corecount ?? ''}</td><td>${esc(q.cloud)}</td><td title="${esc(q.country)}${q.tier ? ' · ' + esc(q.tier) : ''}">${esc(q.atlas_site)}</td>` +
+      `<td class="ces">${ces}</td>` +
+      act.map(s => numTd((q.jobs[s] || {}).n || 0)).join('') + numTd(run.cores || 0) +
+      numTd(sumN(w, ['submitted', 'idle']), `submitted ${(w.submitted || {}).n || 0}, idle ${(w.idle || {}).n || 0}`) +
+      numTd((w.running || {}).n || 0, (w.running || {}).cores != null ? `${w.running.cores} cores` : '') +
+      `<td class="num">${hq.maxWorkers ?? '<span class="muted">—</span>'}</td>` +
+      timeTd(hq.jobFetchTime, 'jobs fetched') + timeTd(hq.submitTime, 'workers submitted') +
+      `<td><a href="https://bigpanda.cern.ch/site/${enc}/" target="_blank" rel="noopener">PanDA</a> · <a href="https://atlas-cric.cern.ch/atlas/pandaqueue/detail/${enc}/" target="_blank" rel="noopener">CRIC</a></td>` +
+      `<td class="comment" title="${q.last_modified ? 'CRIC last modified ' + esc(fmtTime(q.last_modified)) : ''}">${esc(q.comment)}</td></tr>`;
+  }).join('');
+  if (!rows.length) h += `<tr><td colspan="${21 + (showHost ? 1 : 0)}" class="muted">no queues match</td></tr>`;
+  $('queues-table').innerHTML = h + '</tbody>';
+  sortableTable($('queues-table'));
+  $('queues-table').querySelectorAll('a[data-site]').forEach(a => a.onclick = () => {
+    Object.assign(params, NO_FILTERS, { site: a.dataset.site, offset: 0 });
+    showTab('jobs');
+    syncInputs();
+  });
+}
+$('queues-q').oninput = () => { if (queuesData) renderQueues(queuesData); };
+$('queues-problems').onchange = () => { if (queuesData) renderQueues(queuesData); };
+
+// ---------- log files ----------
+let logsData = null;
+async function loadLogs() {
+  try {
+    renderLogs(await getJSON(`${API}/logs`));
+  } catch (e) {
+    $('updated').textContent = 'error: ' + e.message;
+  }
+}
+
+function renderLogs(data) {
+  logsData = data;
+  $('updated').textContent = 'updated ' + fmtTime(data.time);
+  const hosts = data.hosts || [];
+  multi = hosts.length > 1;
+  allHosts = hosts.map(h => h.name);
+  const sel = selectedHosts().filter(h => allHosts.includes(h));
+  params.host = sel.length === allHosts.length ? '' : sel.join(',');
+  $('instance').hidden = !multi;
+  if (multi) renderInstanceMenu(hosts);
+  const showHost = manyHosts();
+  const selHosts = hosts.filter(h => sel.includes(h.name));
+  $('logs-dirs').innerHTML = selHosts.map(h => (showHost ? esc(h.name) + ': ' : '') + (h.ok
+    ? Object.entries(h.dirs || {}).map(([k, d]) => `${esc(k)} ${esc(d)}`).join(', ') || 'no log directories'
+    : `<span class="err">${esc(h.error)}</span>`)).join(' · ');
+
+  const dir = $('logs-dir').value, text = ($('logs-q').value || '').trim().toLowerCase();
+  const files = data.files.filter(f => sel.includes(f.host) && (!dir || f.dir === dir) &&
+    (!text || f.name.toLowerCase().includes(text)));
+  $('logs-count').textContent = `— ${files.length} files`;
+  let h = `<thead><tr>${showHost ? '<th>host</th>' : ''}<th>dir</th><th>file</th><th class="num">size</th><th>modified</th>` +
+    '<th class="num" title="rotated versions kept">rotated</th><th data-nosort></th></tr></thead><tbody>';
+  h += files.map(f => {
+    const old = Date.now() - new Date(f.mtime) > 3600e3;
+    return `<tr>${showHost ? `<td>${esc(f.host)}</td>` : ''}<td>${esc(f.dir)}</td>` +
+      `<td><a data-log='${esc(JSON.stringify({ host: f.host, dir: f.dir, name: f.name }))}'>${esc(f.name)}</a></td>` +
+      `<td class="num" data-sort="${f.size}">${fmtSize(f.size)}</td>` +
+      `<td data-sort="${epoch(f.mtime)}" title="${fmtTime(f.mtime)}"${old ? ' class="muted"' : ''}>${ago(f.mtime)} ago</td>` +
+      `<td class="num">${f.rotated || ''}</td>` +
+      `<td><a href="${logURL(f.host, f.dir, f.name, { download: 1 })}" title="download the whole file">download</a></td></tr>`;
+  }).join('');
+  if (!files.length) h += `<tr><td colspan="${showHost ? 7 : 6}" class="muted">no log files match</td></tr>`;
+  $('logs-table').innerHTML = h + '</tbody>';
+  if (!tableSort['logs-table']) tableSort['logs-table'] = { col: showHost ? 2 : 1, dir: 1 };  // by name
+  sortableTable($('logs-table'));
+  $('logs-table').querySelectorAll('a[data-log]').forEach(a => a.onclick = () => showLog(JSON.parse(a.dataset.log)));
+}
+$('logs-dir').onchange = $('logs-q').oninput = () => { if (logsData) renderLogs(logsData); };
+
+const logURL = (host, dir, name, args = {}) => `${API}/logs/${encodeURIComponent(dir)}/${encodeURIComponent(name)}` +
+  '?' + new URLSearchParams({ ...(host ? { host } : {}), ...args });
+
+// log viewer in the detail pane: cur = {host, dir, name (current file), file (shown version)}
+let curLog = null, followTimer = null;
+function stopFollow() { clearInterval(followTimer); followTimer = null; }
+
+async function showLog({ host, dir, name }) {
+  stopFollow();
+  curLog = { host, dir, name, file: name };
+  $('detail').hidden = false;
+  const pane = $('detail-pane');
+  pane.classList.add('wide');
+  pane.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:start;gap:10px">
+      <div><h2>${multi ? esc(host) + ' · ' : ''}${esc(name)}</h2><div class="muted" id="log-info">${esc(dir)} log</div></div>
+      <button id="close">Close ✕</button>
+    </div>
+    <div class="logbar">
+      <select id="log-version" title="current file or a rotated version"><option value="${esc(name)}">current</option></select>
+      <select id="log-lines" title="number of lines from the end"><option>200</option><option selected>1000</option><option>5000</option><option>20000</option></select>
+      <input type="search" id="log-grep" placeholder="only lines containing… (case-insensitive)">
+      <label title="reload every 5 seconds"><input type="checkbox" id="log-follow"> follow</label>
+      <button id="log-reload">Reload</button>
+      <a id="log-download">download</a>
+    </div>
+    <div id="log-view"><span class="muted">loading…</span></div>`;
+  $('close').onclick = closeJob;
+  $('log-reload').onclick = () => loadLogView();
+  $('log-lines').onchange = () => loadLogView();
+  $('log-version').onchange = e => { curLog.file = e.target.value; loadLogView(); };
+  let gTimer;
+  $('log-grep').oninput = () => { clearTimeout(gTimer); gTimer = setTimeout(loadLogView, 400); };
+  $('log-follow').onchange = e => {
+    stopFollow();
+    if (e.target.checked) followTimer = setInterval(() => { if (!$('detail').hidden) loadLogView(true); }, 5000);
+  };
+  loadLogView();
+  try {  // rotated versions for the version menu
+    const v = await getJSON(`${API}/logs/${encodeURIComponent(dir)}/${encodeURIComponent(name)}/versions${hostQS(host)}`);
+    if (curLog && curLog.name === name && curLog.host === host)
+      $('log-version').innerHTML = v.versions.map(f => `<option value="${esc(f.name)}"${f.name === curLog.file ? ' selected' : ''}>` +
+        `${f.current ? 'current' : esc(f.name.slice(name.length).replace(/^[-.]/, ''))} · ${fmtSize(f.size)}</option>`).join('');
+  } catch (e) { /* keep "current" only */ }
+}
+
+async function loadLogView(follow = false) {
+  const log = curLog, view = $('log-view');
+  if (!log || !view) return;
+  const args = { lines: $('log-lines').value };
+  const grep = $('log-grep').value.trim();
+  if (grep) args.grep = grep;
+  $('log-download').href = logURL(log.host, log.dir, log.file, { download: 1 });
+  const pre = view.querySelector('pre');
+  // keep following the end unless the user scrolled up
+  const atEnd = !pre || pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 30;
+  if (!follow) view.innerHTML = '<span class="muted">loading…</span>';
+  try {
+    const d = await getJSON(logURL(log.host, log.dir, log.file, args));
+    if (curLog !== log) return;  // another file was opened meanwhile
+    $('log-info').innerHTML = `${esc(log.dir)} log${log.file !== log.name ? ' · ' + esc(log.file) : ''} · ${fmtSize(d.size)} · modified ${fmtTime(d.mtime)} (${ago(d.mtime)} ago)`;
+    if (d.binary) { view.innerHTML = '<p class="muted">Compressed or binary file — use download.</p>'; return; }
+    const note = (d.truncated ? `last ${d.lines} ${grep ? 'matching ' : ''}lines` : `${d.lines} ${grep ? 'matching ' : ''}lines`) +
+      (grep ? ` containing “${esc(grep)}”` : '');
+    const body = d.text ? d.text.replace(/\n$/, '').split('\n').map(l => {
+      const lvl = (l.match(/\b(CRITICAL|ERROR|WARNING)\b/) || [])[1] || '';
+      return lvl ? `<span class="${lvl}">${esc(l)}</span>` : esc(l);
+    }).join('\n') : `<span class="muted">${grep ? 'no matching lines' : '(empty)'}</span>`;
+    view.innerHTML = `<div class="muted" style="font-size:12px">${note}${follow || followTimer ? ' · followed ' + fmtTime(new Date().toISOString()) : ''}</div><pre class="log logview">${body}</pre>`;
+    const npre = view.querySelector('pre');
+    npre.scrollTop = atEnd ? npre.scrollHeight : (pre ? pre.scrollTop : npre.scrollHeight);
+  } catch (e) {
+    if (curLog === log) view.innerHTML = `<span class="err">Error: ${esc(e.message)}</span>`;
+  }
+}
+
+// ---------- wiring ----------
+$('f-arcstate').onchange = e => setFilter({ arcstate: e.target.value });
+$('f-state').onchange = e => setFilter({ state: e.target.value });
+$('f-cluster').onchange = e => setFilter({ cluster: e.target.value });
+$('f-owner').onchange = e => setFilter({ owner: e.target.value });
+$('f-actpandastatus').onchange = e => setFilter({ actpandastatus: e.target.value });
+$('f-pandastatus').onchange = e => setFilter({ pandastatus: e.target.value });
+$('f-site').onchange = e => setFilter({ site: e.target.value });
+$('f-limit').onchange = e => setFilter({ limit: +e.target.value });
+let qTimer;
+$('f-q').oninput = e => { clearTimeout(qTimer); qTimer = setTimeout(() => setFilter({ q: e.target.value.trim() }), 300); };
+$('f-clear').onclick = () => setFilter({ ...NO_FILTERS, q: '' });
+$('prev').onclick = () => setFilter({ offset: Math.max(0, params.offset - params.limit) }, false);
+$('next').onclick = () => setFilter({ offset: params.offset + params.limit }, false);
+
+async function refresh() {
+  if (params.tab === 'procs') return loadProcs();
+  if (params.tab === 'harv') return loadHarvester();
+  if (params.tab === 'queues') return loadQueues();
+  if (params.tab === 'logs') return loadLogs();
+  try {
+    renderSummary(await getJSON(`${API}/summary`));
+  } catch (e) {
+    $('updated').textContent = 'error: ' + e.message;
+  }
+  if (params.tab === 'jobs') loadJobs();
+}
+$('refresh').onclick = refresh;
+setInterval(() => { if ($('auto').checked && $('detail').hidden) refresh(); }, 60000);
+
+const initialJob = readHash();
+showTab(['jobs', 'procs', 'harv', 'queues', 'logs'].includes(params.tab) ? params.tab : '', false);
+syncInputs();
+refresh();
+if (initialJob) openJob(initialJob);
+</script>
+</body>
+</html>

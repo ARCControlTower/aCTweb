@@ -1,0 +1,8 @@
+# Client certificate subject DNs allowed to access the aCT job viewer (/actweb/).
+# One pattern per line, OpenSSL "/"-separated format as in grid certificates.
+#   *  matches any characters (including "/"),  ?  matches one character.
+# HAProxy reads this file at start-up: run "systemctl reload haproxy" after editing.
+#
+# Examples:
+/DC=org/DC=example/OU=Users/CN=*
+/C=XX/O=ExampleCA/O=ExampleInst/OU=Dept9/CN=*
