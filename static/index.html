@@ -562,6 +562,7 @@ function renderSummary(data) {
   fillSelect($('f-cluster'), group(rows, 'cluster').map(x => x[0]).sort((x, y) => byCluster.name(x).localeCompare(byCluster.name(y), undefined, { sensitivity: 'base' })), 'all ARC-CEs', params.cluster, byCluster.name);
 
   panda = !!data.actpandastates;
+  syncPandaTabs();
   $('panda-sec').hidden = $('f-actpandastatus').hidden = $('f-pandastatus').hidden = $('f-site').hidden = !panda;
   if (panda) {
     const byAct = allStates(data.actpandastates, 'actpandastatus');
@@ -1076,6 +1077,12 @@ function showTab(tab, load = true) {
   if (load) refresh();
 }
 document.querySelectorAll('nav.tabs button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
+// Harvester and Queues tabs only when an aCT instance has the pandajobs table (ATLAS/PanDA engine)
+const PANDA_TABS = ['harv', 'queues'];
+function syncPandaTabs() {
+  PANDA_TABS.forEach(t => document.querySelector(`nav.tabs button[data-tab="${t}"]`).hidden = !panda);
+  if (!panda && PANDA_TABS.includes(params.tab)) showTab('', false);
+}
 
 async function loadProcs() {
   try {
@@ -1449,6 +1456,13 @@ $('prev').onclick = () => setFilter({ offset: Math.max(0, params.offset - params
 $('next').onclick = () => setFilter({ offset: params.offset + params.limit }, false);
 
 async function refresh() {
+  // opened on a PanDA-only tab: the summary tells whether there is a pandajobs table at all
+  if (!summaryData && PANDA_TABS.includes(params.tab)) {
+    try {
+      renderSummary(await getJSON(`${API}/summary`));
+      if (!PANDA_TABS.includes(params.tab)) return;  // no PanDA: switched to the summary, already rendered
+    } catch (e) {}
+  }
   if (params.tab === 'procs') return loadProcs();
   if (params.tab === 'harv') return loadHarvester();
   if (params.tab === 'queues') return loadQueues();
