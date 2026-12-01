@@ -290,6 +290,18 @@ def index():
     return send_from_directory(app.static_folder, "index.html")
 
 
+@app.route("/api/whoami")
+def whoami():
+    """Client certificate subject DN, from the X-Client-DN header set by the TLS-terminating proxy
+    (HAProxy/Apache, which overwrite any value sent by the client); null without a proxy."""
+    dn = request.headers.get("X-Client-DN", "").strip()
+    try:
+        dn = dn.encode("latin-1").decode("utf-8")  # HTTP headers are decoded as latin-1
+    except UnicodeError:
+        pass
+    return jsonify({"dn": dn or None})
+
+
 @app.route("/api/hosts")
 def hosts():
     return jsonify([{"name": s.name, "url": s.url, "local": s.url is None} for s in SOURCES.values()])

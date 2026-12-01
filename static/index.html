@@ -96,6 +96,7 @@ header h1 a.home { color: inherit; text-decoration: none; }
 .menu-list label:hover { background: var(--hover); }
 .menu-list .all { border-bottom: 1px solid var(--line); margin-bottom: 4px; padding-bottom: 6px; }
 .menu-list .down { color: var(--s-failed); }
+header .whoami { color: var(--muted); font-size: 13px; max-width: 60ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 header .meta { color: var(--muted); font-size: 13px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 nav.tabs { display: flex; gap: 4px; padding: 0 20px; background: var(--panel); border-bottom: 1px solid var(--line); }
 nav.tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 8px 14px; color: var(--muted); }
@@ -198,6 +199,7 @@ pre.logview { max-height: calc(100vh - 190px); font-size: 12px; white-space: pre
 <body>
 <header>
   <h1><a href="./" class="home" title="start page">arcControlTower monitor</a></h1>
+  <span class="whoami" id="whoami" hidden></span>
   <div class="meta">
     <details class="menu" id="instance" hidden><summary title="aCT instances (hosts) to show"></summary><div class="menu-list"></div></details>
     <span id="hoststatus"></span>
@@ -1481,6 +1483,14 @@ const initialJob = readHash();
 showTab(['jobs', 'procs', 'harv', 'queues', 'logs'].includes(params.tab) ? params.tab : '', false);
 syncInputs();
 refresh();
+// certificate DN the user authenticated with (set by the proxy; nothing shown without one)
+getJSON(`${API}/whoami`).then(w => {
+  if (!w.dn) return;
+  const el = $('whoami');
+  el.textContent = w.dn;
+  el.title = 'authenticated as ' + w.dn;
+  el.hidden = false;
+}).catch(() => {});
 if (initialJob) openJob(initialJob);
 </script>
 </body>
