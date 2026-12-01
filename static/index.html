@@ -551,7 +551,7 @@ function renderSummary(data) {
     const byHost = { key: 'host', filt: 'host', name: label, title: 'host', barStates: ACTIVE_ARC };
     renderMatrix($('matrix0'), rows, byHost, 'arcstate', byArc.map(x => x[0]));
   }
-  // running cores (PanDA only: the summary rows carry the summed corecount)
+  // running cores (the summary rows carry the summed PanDA corecount, or ARC RequestedSlots)
   const arcCores = rows.some(r => r.cores != null)
     ? { running: rows.filter(r => r.arcstate === 'running').reduce((a, r) => a + (r.cores ?? r.n), 0) } : {};
   renderTiles($('tiles'), byArc, 'arcstate', arcCores);
@@ -595,7 +595,7 @@ function renderSummary(data) {
 function renderTiles(box, counts, filt, cores = {}) {
   box.innerHTML = counts.map(([s, n]) =>
     `<button class="tile${params[filt] === keyOf(s) ? ' active' : ''}${n ? '' : ' empty'}" style="--c:${color(s)}" data-v="${esc(keyOf(s))}">
-       <div class="n">${n}</div><div class="l">${esc(label(s))}</div>${s in cores ? `<div class="l" title="each job weighted by its corecount">${cores[s]} cores</div>` : ''}</button>`).join('') || '<span class="muted">no jobs</span>';
+       <div class="n">${n}</div><div class="l">${esc(label(s))}</div>${s in cores ? `<div class="l" title="each job weighted by its core count">${cores[s]} cores</div>` : ''}</button>`).join('') || '<span class="muted">no jobs</span>';
   if (!filt) return;  // display only (harvester tab)
   box.dataset.filt = filt;
   box.querySelectorAll('.tile').forEach(t => t.onclick = () => {

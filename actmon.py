@@ -307,6 +307,9 @@ class LocalSource:
         """aCT client engine uses clientjobs, the ATLAS (PanDA) engine uses pandajobs."""
         with self.engine.connect() as conn:
             tables = {r[0].lower() for r in conn.execute(text("SHOW TABLES"))}
+            arccols = {r[0].lower() for r in conn.execute(text("SHOW COLUMNS FROM arcjobs"))}
+        # without PanDA, cores come from the slots ARC reports per job (arcjobs.RequestedSlots)
+        self.slots = "requestedslots" in arccols
         self.clientTable, jobname, self.clientCols = None, "NULL", None
         if "clientjobs" in tables:
             self.clientTable, jobname = "clientjobs", "c.jobname"
@@ -425,9 +428,13 @@ class LocalSource:
         cols = ["a.cluster", "a.arcstate", "a.State", "a.Owner"]
         if self.panda:
             cols += ["c.siteName", "c.actpandastatus", "c.pandastatus"]
-        # PanDA: also sum the cores of each group (jobs without a corecount count as 1 core)
-        agg = "COUNT(*) AS n" + (", CAST(SUM(COALESCE(c.corecount, 1)) AS SIGNED) AS cores"
-                                 if self.panda else "")
+        # also sum the cores of each group: PanDA corecount, else ARC RequestedSlots
+        # (jobs without a value count as 1 core)
+        agg = "COUNT(*) AS n"
+        if self.panda:
+            agg += ", CAST(SUM(COALESCE(c.corecount, 1)) AS SIGNED) AS cores"
+        elif self.slots:
+            agg += ", CAST(SUM(COALESCE(NULLIF(a.RequestedSlots, 0), 1)) AS SIGNED) AS cores"
         with self.engine.connect() as conn:
             rows = conn.execute(text(
                 f"SELECT {', '.join(cols)}, {agg} FROM arcjobs a{self.join if self.panda else ''} "
